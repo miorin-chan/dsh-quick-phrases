@@ -1,7 +1,8 @@
-/** Pure phrase normalization, ConfigForm persistence, detect-coordinate projection, and undoable draft append/retract math. */
+/** Pure phrase normalization, ConfigForm persistence, detect-coordinate projection, and undoable draft append math. */
 
 import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { phraseIconPaths, resolvePhraseIcon } from './icons.js'
 import type { QuickPhraseItem, QuickPhraseRecord } from './protocol.js'
 
 type DraftOccurrence = InputState['occurrences'][number]
@@ -26,8 +27,6 @@ const WIDE_CHAR_RE =
   /[\u1100-\u115f\u2e80-\u303e\u3040-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97c\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/
 const CJK_BOUNDARY_PUNCT_RE = /[。！？；，、：）》」』】]/
 
-const countNewlines = (text: string) => (text.match(/\n/g) ?? []).length
-
 /** Trim and normalize line endings; internal paragraphs stay intact. */
 export function normalizePhraseText(raw: string): string {
   return raw.replace(/\r\n?/g, '\n').trim()
@@ -41,7 +40,7 @@ export function isEditableDraft(state: Pick<InputState, 'phase' | 'draft'>): boo
   return state.phase === 'plain' && !state.draft.trimStart().startsWith('/')
 }
 
-/** Visual column width (CJK/fullwidth = 2, Latin/digits = 1) for compact pill labels. */
+/** Visual column width (CJK/fullwidth = 2, Latin/digits = 1) for compact labels. */
 export function visualWidth(text: string): number {
   let cols = 0
   for (const ch of text) cols += WIDE_CHAR_RE.test(ch) ? 2 : 1
@@ -94,16 +93,18 @@ export function sanitizePhrases(raw: readonly QuickPhraseRecord[] | undefined): 
     const id = rawId && !seenIds.has(rawId) ? rawId : `qp-${i + 1}`
     if (seenIds.has(id)) continue
     seenIds.add(id)
+    const icon = resolvePhraseIcon(entry.icon, out.length)
     const label = normalizePhraseLabel(typeof entry.label === 'string' ? entry.label : undefined)
-    out.push({ id, label, displayLabel: deriveDisplayLabel(text, label), text })
+    out.push({ id, icon, iconPaths: phraseIconPaths(icon), label, displayLabel: deriveDisplayLabel(text, label), text })
   }
   return out
 }
 
-export function serializePhrase(item: QuickPhraseRecord): QuickPhraseRecord {
+export function serializePhrase(item: QuickPhraseRecord, fallbackIndex = 0): QuickPhraseRecord {
+  const icon = resolvePhraseIcon(item.icon, fallbackIndex)
   const label = normalizePhraseLabel(item.label)
   const text = normalizePhraseText(item.text).slice(0, MAX_TEXT_LEN)
-  return label ? { id: item.id, label, text } : { id: item.id, text }
+  return label ? { id: item.id, icon, label, text } : { id: item.id, icon, text }
 }
 
 /**
@@ -212,7 +213,7 @@ function isLineBoundary(text: string, idx: number, dir: -1 | 1): boolean {
 
 /**
  * Locate the last boundary-aligned occurrence of `phraseText` in `detectText`.
- * Prefers a standalone paragraph/line match, then falls back to an end-of-draft soft match.
+ * Derives applied status directly from draft content so `⌘Z` cleanly restores popped bubbles.
  */
 export function findPhraseSpan(detectText: string, phraseText: string): { readonly start: number; readonly end: number } | null {
   const needle = normalizePhraseText(phraseText)
@@ -239,34 +240,9 @@ export function planAppendPhrase(detectText: string, phraseText: string): Detect
   const needle = normalizePhraseText(phraseText)
   if (!needle) return null
   if (detectText.trim() === '') return { start: 0, end: detectText.length, replacement: needle }
-  const newlines = countNewlines(/\s*$/.exec(detectText)?.[0] ?? '')
+  const newlines = ((/\s*$/.exec(detectText)?.[0] ?? '').match(/\n/g) ?? []).length
   const sep = newlines >= 2 ? '' : '\n'.repeat(2 - newlines)
   return { start: detectText.length, end: detectText.length, replacement: `${sep}${needle}` }
-}
-
-/**
- * Plan a single atomic detect-coordinate edit that cleanly removes an already-present phrase
- * without leaving dangling blank lines or disturbing surrounding text and chips.
- */
-export function planRemovePhrase(detectText: string, phraseText: string): DetectEditPlan | null {
-  const match = findPhraseSpan(detectText, phraseText)
-  if (!match) return null
-
-  let beforeWs = match.start
-  while (beforeWs > 0 && /\s/.test(detectText[beforeWs - 1])) beforeWs -= 1
-  let afterWs = match.end
-  while (afterWs < detectText.length && /\s/.test(detectText[afterWs])) afterWs += 1
-
-  if (beforeWs === 0 && afterWs === detectText.length) return { start: 0, end: detectText.length, replacement: '' }
-  if (afterWs === detectText.length) return { start: beforeWs, end: detectText.length, replacement: '' }
-  if (beforeWs === 0) return { start: 0, end: afterWs, replacement: '' }
-
-  const maxNewlines = Math.max(
-    countNewlines(detectText.slice(beforeWs, match.start)),
-    countNewlines(detectText.slice(match.end, afterWs)),
-  )
-  const join = maxNewlines >= 2 ? '\n\n' : maxNewlines === 1 ? '\n' : ' '
-  return { start: beforeWs, end: afterWs, replacement: join }
 }
 
 export function appliedPhraseIds(detectText: string, phrases: readonly QuickPhraseItem[]): string[] {
@@ -299,8 +275,8 @@ export async function savePhrases(
 ): Promise<SaveResult> {
   const normalized: QuickPhraseRecord[] = []
   const seenTexts = new Set<string>()
-  for (const entry of next) {
-    const serialized = serializePhrase(entry)
+  for (let i = 0; i < next.length; i++) {
+    const serialized = serializePhrase(next[i], i)
     if (!serialized.text) return 'invalid'
     if (seenTexts.has(serialized.text)) return 'duplicate'
     seenTexts.add(serialized.text)

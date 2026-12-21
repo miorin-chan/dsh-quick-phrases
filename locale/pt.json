@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Frases rápidas",
-    "description": "Mantém uma discreta gota na borda da caixa de entrada para acrescentar ou remover frases frequentes antes de enviar, com apresentação opcional via Whale post."
+    "description": "Ilumina suavemente o canto superior direito da caixa para soltar 1–4 bolhas circulares com ícone (opcionalmente com Whale post).",
+    "detail": "docs/DETAIL.md"
   }
 }

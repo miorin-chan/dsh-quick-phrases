@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Schnellphrasen",
-    "description": "Setzt einen dezenten Wassertropfen-Anker am Eingabefeld, um wiederverwendbare Sätze vor dem Senden anzuhängen oder zurückzunehmen – optional präsentiert durch Whale post."
+    "description": "Lässt die obere rechte Ecke des Eingabefelds sanft leuchten und öffnet 1–4 runde Symbolblasen für häufige Nachsätze (optional mit Whale post).",
+    "detail": "docs/DETAIL.md"
   }
 }

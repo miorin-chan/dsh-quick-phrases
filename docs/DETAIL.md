@@ -1,6 +1,8 @@
-**Quick phrases** places a faint waterdrop anchor on the upper-right rim of the composer.
-Click it before sending to append reusable phrases to the end of your draft or click again to retract them,
-keeping `@` references, quotes, focus, and `⌘Z` undo intact without ever auto-sending.
+**Quick phrases** lights the upper-right rounded rim of the composer with a soft glow whenever you have saved phrases.
+Glide across that tiny glowing corner to bloom 1–4 circular icon bubbles;
+clicking a bubble pops it into the end of your draft (keeping `@` references, quotes,
+focus, and `⌘Z` undo intact) while the remaining bubbles stay floating until you send.
+Right-click the glowing corner anytime to manage your phrases and icons.
 
 Manage your global phrase list below, or enable **Whale post** (`@miorin/dsh-whale-post`)
-to hand off presentation so a small whale gently surfaces by the composer edge with your phrase bubbles before you send.
+so grazing the glowing corner summons an on-duty little whale that reveals your bubbles whenever you hover over her.

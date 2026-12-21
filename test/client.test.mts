@@ -3,7 +3,6 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { QuickPhrasesConfig } from '../src/client/phrases.js'
@@ -36,12 +35,10 @@ const stubPrimitives = {
     React.createElement('div', { className, role, 'aria-label': label }, children as React.ReactNode),
   Button: ({ children, icon, variant: _v, size: _s, ...props }: Record<string, unknown>) =>
     React.createElement('button', { type: 'button', ...props }, icon as React.ReactNode, children as React.ReactNode),
-  IconCheckOutlineRegular: noopIcon,
   IconDragDotsFillRegular: noopIcon,
   IconEditOutlineRegular: noopIcon,
   IconListPenOutlineMedium: noopIcon,
   IconPlusOutlineRegular: noopIcon,
-  IconSettingsOutlineRegular: noopIcon,
   IconSparkleMedium: noopIcon,
   IconTrashOutlineRegular: noopIcon,
   Input: (props: Record<string, unknown>) => React.createElement('input', props),
@@ -146,7 +143,6 @@ function makeFakeInput(initialDraft = '', occurrences: InputState['occurrences']
       insertCalls.push({ text, span })
       const detect = client.clipboardToDetectFallback(state.draft, state.occurrences)
       if (span.start < 0 || span.end > detect.length || span.start > span.end) return false
-      // Apply against clipboard string when no occurrences overlap the span.
       let delta = 0
       for (const occ of state.occurrences) {
         if (occ.offset < span.start) delta += Math.max(0, occ.length - 1)
@@ -193,7 +189,7 @@ function makeFakeInput(initialDraft = '', occurrences: InputState['occurrences']
   }
 }
 
-test('Host Config schema accepts valid phrases and rejects empty text or overlong fields', () => {
+test('Host Config schema accepts icon-bound phrases and rejects invalid entries', () => {
   const defaults = host.Config({}) as {
     phrases: { get(): unknown[] }
     handoffToWhalePost: { get(): boolean }
@@ -202,18 +198,33 @@ test('Host Config schema accepts valid phrases and rejects empty text or overlon
   assert.equal(defaults.handoffToWhalePost.get(), true)
 
   const valid = host.Config({
-    phrases: [{ id: 'p1', label: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' }],
+    phrases: [{ id: 'p1', icon: 'sparkle', label: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' }],
     handoffToWhalePost: false,
   }) as {
-    phrases: { get(): { id: string; label?: string; text: string }[] }
+    phrases: { get(): { id: string; icon?: string; label?: string; text: string }[] }
     handoffToWhalePost: { get(): boolean }
   }
   assert.equal(valid.phrases.get().length, 1)
+  assert.equal(valid.phrases.get()[0].icon, 'sparkle')
   assert.equal(valid.handoffToWhalePost.get(), false)
 
   assert.throws(() => host.Config({ phrases: [{ id: 'p1', text: '   ' }] }))
   assert.throws(() => host.Config({ phrases: [{ id: '   ', text: 'hello' }] }))
   assert.throws(() => host.Config({ phrases: [{ id: 'p1', label: 'a'.repeat(49), text: 'ok' }] }))
+})
+
+test('curated icon set resolves defaults cleanly and all 8 locales have complete key parity', () => {
+  assert.equal(client.PHRASE_ICONS.length, 12)
+  assert.equal(client.resolvePhraseIcon('test', 0), 'test')
+  assert.equal(client.resolvePhraseIcon('unknown', 1), client.PHRASE_ICONS[1].id)
+  assert.equal(client.pickDefaultIcon([{ icon: 'sparkle' }]), 'test')
+  assert.ok(client.phraseIconPaths('sparkle').length >= 1)
+
+  const enKeys = Object.keys(client.LABELS.en).sort()
+  assert.equal(Object.keys(client.LABELS).length, 8)
+  for (const [lang, table] of Object.entries(client.LABELS)) {
+    assert.deepEqual(Object.keys(table).sort(), enKeys, `locale ${lang} matches en keys`)
+  }
 })
 
 test('deriveDisplayLabel prefers explicit label and truncates long CJK/Latin text cleanly', () => {
@@ -226,50 +237,23 @@ test('deriveDisplayLabel prefers explicit label and truncates long CJK/Latin tex
   assert.equal(client.deriveDisplayLabel('\n\n第一行简短\n第二行很长很长'), '第一行简短')
 })
 
-test('planAppendPhrase and planRemovePhrase handle empty, trailing newlines, middle removal, and chips', () => {
+test('planAppendPhrase and findPhraseSpan handle empty, trailing newlines, chips, and undo detection', () => {
   const p1 = '做完后，再回过头来检查一下我们的工作，确保实现是精简的'
-  const p2 = '请顺便补充单元测试。'
 
-  // Empty draft
-  const emptyPlan = client.planAppendPhrase('', p1)
-  assert.deepEqual(emptyPlan, { start: 0, end: 0, replacement: p1 })
+  assert.deepEqual(client.planAppendPhrase('', p1), { start: 0, end: 0, replacement: p1 })
 
-  // Append to ordinary text
   const base = '帮我重构一下登录模块。'
   const add1 = client.planAppendPhrase(base, p1)!
   assert.equal(add1.replacement, `\n\n${p1}`)
   const after1 = base.slice(0, add1.start) + add1.replacement + base.slice(add1.end)
   assert.equal(after1, `${base}\n\n${p1}`)
+  assert.ok(client.findPhraseSpan(after1, p1))
+  assert.equal(client.findPhraseSpan(base, p1), null)
 
-  // Single trailing newline only adds one more newline
-  const addAfterOneNl = client.planAppendPhrase(`${base}\n`, p1)!
-  assert.equal(addAfterOneNl.replacement, `\n${p1}`)
-
-  // Double trailing newline adds no extra newline
-  const addAfterTwoNl = client.planAppendPhrase(`${base}\n\n`, p1)!
-  assert.equal(addAfterTwoNl.replacement, p1)
-
-  // Append second phrase, then remove first phrase cleanly (middle removal collapses to single blank line)
-  const after2 = `${after1}\n\n${p2}`
-  assert.ok(client.findPhraseSpan(after2, p1))
-  assert.ok(client.findPhraseSpan(after2, p2))
-  const rem1 = client.planRemovePhrase(after2, p1)!
-  const afterRem1 = after2.slice(0, rem1.start) + rem1.replacement + after2.slice(rem1.end)
-  assert.equal(afterRem1, `${base}\n\n${p2}`)
-
-  // Remove trailing second phrase returns exact original draft
-  const rem2 = client.planRemovePhrase(afterRem1, p2)!
-  const afterRem2 = afterRem1.slice(0, rem2.start) + rem2.replacement + afterRem1.slice(rem2.end)
-  assert.equal(afterRem2, base)
-
-  // Remove sole phrase leaves empty string
-  const remSole = client.planRemovePhrase(p1, p1)!
-  assert.equal(p1.slice(0, remSole.start) + remSole.replacement + p1.slice(remSole.end), '')
-
-  // Substring inside another word must NOT falsely match
+  assert.equal(client.planAppendPhrase(`${base}\n`, p1)!.replacement, `\n${p1}`)
+  assert.equal(client.planAppendPhrase(`${base}\n\n`, p1)!.replacement, p1)
   assert.equal(client.findPhraseSpan('testing phrase inside testingword', 'test'), null)
 
-  // Preserves @ reference chip detect offsets
   const chipDraft = '看看 @src/auth.ts 的实现'
   const occ = [{ occurrenceId: 1, source: 'file', ref: 'src/auth.ts', offset: 3, length: 12, label: 'auth.ts', clipboardText: '@src/auth.ts' }]
   const detect = client.clipboardToDetectFallback(chipDraft, occ)
@@ -279,13 +263,14 @@ test('planAppendPhrase and planRemovePhrase handle empty, trailing newlines, mid
   assert.equal(chipAppend.end, detect.length)
 })
 
-test('savePhrases rejects duplicates, empty text, read-only forms, and revision conflicts', async () => {
-  const form = makeFakeForm({ phrases: [{ id: 'p1', text: 'first' }], handoffToWhalePost: true })
+test('savePhrases persists icons and rejects duplicates, empty text, read-only forms, and conflicts', async () => {
+  const form = makeFakeForm({ phrases: [{ id: 'p1', icon: 'sparkle', text: 'first' }], handoffToWhalePost: true })
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: 'first' }, { id: 'p2', text: 'first' }], 1), 'duplicate')
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: '   ' }], 1), 'invalid')
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: 'updated' }], 99), 'conflict')
-  assert.equal(await client.savePhrases(form, [{ id: 'p1', text: 'updated' }], 1), 'ok')
+  assert.equal(await client.savePhrases(form, [{ id: 'p1', icon: 'bolt', text: 'updated' }], 1), 'ok')
   assert.equal(form.getSnapshot().revision, 2)
+  assert.equal(form.getSnapshot().value?.phrases?.[0]?.icon, 'bolt')
 
   const readOnlyForm = makeFakeForm({ phrases: [] }, { writable: false })
   assert.equal(await client.savePhrases(readOnlyForm, [{ id: 'p1', text: 'x' }], 1), 'readOnly')
@@ -303,16 +288,12 @@ test('reorder helpers calculate placement and sibling offsets accurately', () =>
   assert.equal(client.rowOffset(down, 2), 0)
 })
 
-test('Client apply wires slots, service, standalone popover toggle, presenter handoff, modal CRUD, and clean teardown', async () => {
+test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
   const { dom, cleanup } = setupDom()
+  const { createRoot } = await import('react-dom/client')
   try {
-    const form = makeFakeForm({
-      phrases: [
-        { id: 'p1', label: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' },
-        { id: 'p2', text: '请补充单元测试' },
-      ],
-      handoffToWhalePost: true,
-    })
+    // Start empty: zero glow, zero hitbox on composer
+    const form = makeFakeForm({ phrases: [], handoffToWhalePost: true })
 
     const slots = new Map<string, { opts: Record<string, unknown>; render: (props: Record<string, unknown>) => React.ReactElement | null }>()
     const provided = new Map<string, unknown>()
@@ -336,14 +317,8 @@ test('Client apply wires slots, service, standalone popover toggle, presenter ha
         provided.set(name, value)
         return () => { provided.delete(name) }
       },
-      sessions: {
-        binding: () => ({ ctx: {} }),
-      },
-      conversation: {
-        input: {
-          for: () => ({ focus: () => { focusCount += 1 } }),
-        },
-      },
+      sessions: { binding: () => ({ ctx: {} }) },
+      conversation: { input: { for: () => ({ focus: () => { focusCount += 1 } }) } },
       slots: {
         inject(_name: string, install: () => () => void) { return install() },
         register(opts: Record<string, unknown>, render: (props: Record<string, unknown>) => React.ReactElement | null) {
@@ -360,9 +335,7 @@ test('Client apply wires slots, service, standalone popover toggle, presenter ha
 
     const service = provided.get(client.QUICK_PHRASES_SERVICE) as QuickPhrasesServiceV1
     assert.ok(client.isQuickPhrasesServiceV1(service))
-    assert.equal(service.state.getSnapshot().phrases.length, 2)
 
-    // Render composer anchor inside a composer card DOM shell
     const t = (key: keyof typeof client.LABELS.zh, params?: Record<string, unknown>) => {
       let str: string = client.LABELS.zh[key]
       if (params) for (const [k, v] of Object.entries(params)) str = str.replace(`{${k}}`, String(v))
@@ -391,51 +364,111 @@ test('Client apply wires slots, service, standalone popover toggle, presenter ha
       }))
     })
 
-    // Standalone mode: clicking waterdrop opens popover
-    const dropBtn = anchorMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-anchor]')!
-    assert.ok(dropBtn)
-    await act(async () => { dropBtn.click() })
-    const popover = anchorMount.querySelector('[data-dsh-quick-phrases-popover]')
-    assert.ok(popover, 'standalone popover opens on waterdrop click')
+    // 0 phrases -> no glowing corner at all
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-corner]'), null)
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-empty'), 'true')
 
-    // Click first phrase -> appends via insertText (not setDraft), restores focus, marks applied
-    const p1Btn = anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p1"]')!
-    await act(async () => { p1Btn.click() })
+    // Populate 5 phrases -> corner appears, and only top 4 bloom as circular bubbles
+    await act(async () => {
+      await client.savePhrases(form, [
+        { id: 'p1', icon: 'sparkle', label: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' },
+        { id: 'p2', icon: 'test', label: '补充测试', text: '请补充单元测试' },
+        { id: 'p3', icon: 'search', text: '先定位根因再动手改' },
+        { id: 'p4', icon: 'doc', text: '同步更新文档说明' },
+        { id: 'p5', icon: 'git', text: '第五条仅保留在列表中' },
+      ], 1)
+    })
+
+    const corner = anchorMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+    assert.ok(corner, 'glowing corner mounts once phrases exist')
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles do not auto-open before grazing corner')
+
+    // Graze corner (standalone): 4 circular icon bubbles bloom and stay until send
+    await act(async () => {
+      corner.dispatchEvent(new dom.window.MouseEvent('pointerenter', { bubbles: false }))
+      corner.click()
+    })
+    const initialBubbles = [...anchorMount.querySelectorAll<HTMLButtonElement>('[data-phrase-id]')]
+    assert.equal(initialBubbles.length, 4)
+    assert.deepEqual(initialBubbles.map(b => b.getAttribute('data-phrase-id')), ['p1', 'p2', 'p3', 'p4'])
+    assert.equal(initialBubbles[0].getAttribute('data-icon'), 'sparkle')
+
+    // Click p1 -> appends via insertText, restores focus, pops and disappears, leaving p2/p3/p4 floating
+    await act(async () => { initialBubbles[0].click() })
     assert.equal(input.state.draft, '帮我优化一下缓存逻辑\n\n做完后，再回过头来检查一下我们的工作，确保实现是精简的')
     assert.equal(input.insertCalls.length, 1)
     assert.equal(input.setDraftCalls.length, 0)
     assert.equal(focusCount, 1)
-    assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]')?.getAttribute('data-applied'), 'true')
-    assert.deepEqual(service.composer.getSnapshot().appliedIds, ['p1'])
+    assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]')?.getAttribute('data-popping'), 'true')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)) })
+    assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]'), null, 'popped bubble vanishes after animation')
+    assert.deepEqual(
+      [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
+      ['p2', 'p3', 'p4'],
+      'remaining bubbles stay afloat until send',
+    )
 
-    // Click again -> removes cleanly back to original draft
-    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p1"]')?.click() })
-    assert.equal(input.state.draft, '帮我优化一下缓存逻辑')
-    assert.equal(input.insertCalls.length, 2)
-    assert.deepEqual(service.composer.getSnapshot().appliedIds, [])
+    // Undo (⌘Z restores original draft) -> p1 bubble naturally returns with zero extra state!
+    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    assert.deepEqual(
+      [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
+      ['p1', 'p2', 'p3', 'p4'],
+      'undoing appended phrase restores its bubble cleanly',
+    )
 
-    // Register a companion presenter (e.g. Whale post): clicking drop summons presenter instead of opening popover
+    // Send (draft clears to empty) -> remaining standalone bubbles dissolve away
+    await act(async () => { input.setState({ draft: '' }) })
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles clear on send')
+
+    // Right-click glowing corner opens Manager modal directly
+    const modalMount = dom.window.document.createElement('div')
+    dom.window.document.body.appendChild(modalMount)
+    const modalRoot = createRoot(modalMount)
+    const modalEntry = slots.get('shell.overlay')!
+    await act(async () => { modalRoot.render(modalEntry.render({ t })) })
+    await act(async () => {
+      corner.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    })
+    const dialog = modalMount.querySelector('[role="dialog"]')
+    assert.ok(dialog, 'right-clicking glowing corner opens manager modal')
+    assert.ok(dialog.querySelector('.dqp-top-note'), 'shows top-4 hint when >4 phrases exist')
+
+    // Add a new phrase via modal with explicit icon selection
+    const addBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes('添加'))!
+    await act(async () => { addBtn.click() })
+    const boltChoice = dialog.querySelector<HTMLButtonElement>('[data-icon-option="bolt"]')!
+    assert.ok(boltChoice)
+    await act(async () => { boltChoice.click() })
+    const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, '最后再跑一遍基准测试')
+      textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    const saveBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes('保存'))!
+    await act(async () => { saveBtn.click() })
+    assert.equal(service.state.getSnapshot().phrases.length, 6)
+    assert.equal(service.state.getSnapshot().phrases[5].icon, 'bolt')
+
+    // Companion presenter handoff: grazing corner summons presenter instead of blooming standalone bubbles
     let summoned = 0
     let unregisterPresenter = () => {}
     await act(async () => {
       unregisterPresenter = service.registerPresenter({ id: 'whale-post', onSummon() { summoned += 1 } })
     })
-    assert.equal(service.state.getSnapshot().presenterCount, 1)
-    await act(async () => { dropBtn.click() })
+    await act(async () => { corner.click() })
     assert.equal(summoned, 1)
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-popover]'), null)
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null)
 
-    // Presenter can toggle phrases directly via the v1 service
+    // Presenter applies phrase via v1 service
+    await act(async () => { input.setState({ draft: '先排查并发问题' }) })
     await act(async () => {
-      assert.equal(service.togglePhrase('p2'), 'added')
+      assert.equal(service.applyPhrase('p2'), 'added')
+      assert.equal(service.applyPhrase('p2'), 'noop', 'already-applied phrase is a no-op')
     })
-    assert.equal(input.state.draft, '帮我优化一下缓存逻辑\n\n请补充单元测试')
-    await act(async () => {
-      assert.equal(service.togglePhrase('p2'), 'removed')
-    })
-    assert.equal(input.state.draft, '帮我优化一下缓存逻辑')
+    assert.equal(input.state.draft, '先排查并发问题\n\n请补充单元测试')
 
-    // Trigger menu opens -> hides anchor cleanly
+    // Trigger menu opens -> hides corner glow cleanly
     const triggerMenu = dom.window.document.createElement('div')
     triggerMenu.setAttribute('data-trigger-menu', '')
     await act(async () => { overlay.appendChild(triggerMenu) })
@@ -450,28 +483,14 @@ test('Client apply wires slots, service, standalone popover toggle, presenter ha
     const settingsEntry = slots.get('plugins.bundle.config')!
     assert.equal(settingsEntry.render({ view: 'summary', t }), null)
     await act(async () => { settingsRoot.render(settingsEntry.render({ view: 'page', t })) })
-    assert.ok(settingsMount.querySelector('[data-state-dot="done"]'), 'shows connected StateDot when presenter active')
+    assert.ok(settingsMount.querySelector('[data-state-dot="done"]'))
     const handoffSwitch = settingsMount.querySelector<HTMLButtonElement>('[role="switch"]')!
-    assert.equal(handoffSwitch.getAttribute('aria-checked'), 'true')
     await act(async () => { handoffSwitch.click() })
     assert.equal(service.state.getSnapshot().handoffEnabled, false)
 
-    // With handoff disabled, clicking drop opens standalone popover again even though presenter is registered
-    await act(async () => { dropBtn.click() })
-    assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-popover]'))
-
-    // Open shared Manager modal via service and add a new phrase
-    const modalMount = dom.window.document.createElement('div')
-    dom.window.document.body.appendChild(modalMount)
-    const modalRoot = createRoot(modalMount)
-    const modalEntry = slots.get('shell.overlay')!
-    await act(async () => { modalRoot.render(modalEntry.render({ t })) })
-    await act(async () => { service.openManager({ start: 'add', initialText: '最后再跑一遍测试' }) })
-    const dialog = modalMount.querySelector('[role="dialog"]')
-    assert.ok(dialog)
-    const saveBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes('保存'))!
-    await act(async () => { saveBtn.click() })
-    assert.equal(service.state.getSnapshot().phrases.length, 3)
+    // With handoff disabled, grazing corner blooms standalone bubbles again
+    await act(async () => { corner.click() })
+    assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'))
 
     await act(async () => { unregisterPresenter() })
     assert.equal(service.state.getSnapshot().presenterCount, 0)
@@ -481,8 +500,6 @@ test('Client apply wires slots, service, standalone popover toggle, presenter ha
       settingsRoot.unmount()
       modalRoot.unmount()
     })
-
-    // Teardown releases all slots, locale, and service
     for (const dispose of disposers.reverse()) dispose()
     assert.equal(slots.size, 0)
     assert.equal(provided.size, 0)

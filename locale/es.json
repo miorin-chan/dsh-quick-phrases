@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Frases rápidas",
-    "description": "Coloca un discreto punto de gota junto al cuadro de entrada para añadir o quitar frases frecuentes antes de enviar, con presentación opcional de Whale post."
+    "description": "Ilumina suavemente la esquina superior derecha del cuadro para desplegar 1–4 burbujas circulares con icono (compatible con Whale post).",
+    "detail": "docs/DETAIL.md"
   }
 }

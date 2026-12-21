@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Phrases rapides",
-    "description": "Place une discrète goutte au bord de la zone de saisie pour ajouter ou retirer vos phrases habituelles avant l’envoi, avec présentation optionnelle par Whale post."
+    "description": "Illumine doucement le coin supérieur droit de la saisie pour déployer 1 à 4 bulles rondes à icône (compatible avec Whale post).",
+    "detail": "docs/DETAIL.md"
   }
 }

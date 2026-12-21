@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Quick phrases",
-    "description": "Adds a quiet waterdrop anchor on the composer edge to append or remove reusable phrases before sending, with optional Whale post presentation.",
+    "description": "Adds a subtle glowing upper-right composer corner that blooms 1–4 circular icon bubbles to append reusable phrases, with optional Whale post handoff.",
     "detail": "docs/DETAIL.md"
   }
 }

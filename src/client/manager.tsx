@@ -1,4 +1,4 @@
-/** Shared DSH-native modal for adding, editing, reordering, and removing quick phrases (`shell.overlay`). */
+/** Shared DSH-native modal for adding, editing, icon-binding, reordering, and removing quick phrases (`shell.overlay`). */
 
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
@@ -6,12 +6,13 @@ import {
   IconTrashOutlineRegular, Input, Modal, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { PHRASE_ICONS, phraseIconPaths, pickDefaultIcon, type PhraseIconId } from './icons.js'
 import type { Translate } from './locale.js'
 import {
   makePhraseId, MAX_LABEL_LEN, MAX_PHRASES, MAX_TEXT_LEN, normalizePhraseText,
   sanitizePhrases, savePhrases, serializePhrase, type NS, type QuickPhrasesForm, type SaveResult,
 } from './phrases.js'
-import type { QuickPhraseItem, QuickPhraseRecord } from './protocol.js'
+import { MAX_CORNER_BUBBLES, type QuickPhraseItem, type QuickPhraseRecord } from './protocol.js'
 import { rowOffset } from './reorder.js'
 import type { ManagerDialogRequest, QuickPhrasesController } from './store.js'
 import { MANAGER_STYLES } from './styles.js'
@@ -32,10 +33,18 @@ export function useQuickPhrasesForm(form: QuickPhrasesForm) {
 }
 
 type Panel =
-  | { kind: 'edit'; revision: number; index?: number; label: string; text: string }
+  | { kind: 'edit'; revision: number; index?: number; icon: PhraseIconId; label: string; text: string }
   | { kind: 'remove'; revision: number; index: number; item: QuickPhraseItem }
 
 type FocusTarget = 'add' | 'cancel' | 'editor' | { index: number; action: 'edit' | 'remove' | 'drag' }
+
+function Glyph({ paths, size = 15 }: { readonly paths: readonly string[]; readonly size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths.map((d, i) => <path key={i} d={d} />)}
+    </svg>
+  )
+}
 
 function PhraseList({ t, phrases, revision, locked, edit, remove, move }: {
   readonly t: Translate
@@ -54,96 +63,106 @@ function PhraseList({ t, phrases, revision, locked, edit, remove, move }: {
   }
 
   return (
-    <AnimatedRows
-      className="dqp-rows"
-      role="list"
-      label={t('phrasesRow')}
-      rowKeys={phrases.map(item => item.id)}
-      ready={!preview}
-      resetKey="dqp"
-    >
-      {phrases.map((item, index) => {
-        const lifted = preview?.from === index
-        const ariaName = item.label ? `${item.label} · ${item.text}` : item.text
-        return (
-          <div
-            key={item.id}
-            role="listitem"
-            className="dqp-row"
-            data-row-key={item.id}
-            data-dragging={lifted || undefined}
-            style={preview ? { transform: `translateY(${rowOffset(preview, index)}px)` } : undefined}
-          >
-            {phrases.length > 1 && (
-              <div
-                className="dqp-grip"
-                data-action="drag"
-                role="slider"
-                aria-orientation="vertical"
-                aria-label={`${t('drag')} · ${ariaName}`}
-                title={t('drag')}
-                aria-disabled={!draggable}
-                aria-valuemin={1}
-                aria-valuemax={phrases.length}
-                aria-valuenow={(lifted ? preview.to : index) + 1}
-                tabIndex={draggable ? 0 : -1}
-                onPointerDown={event => start(event, index)}
-                onPointerMove={track}
-                onPointerUp={drop}
-                onPointerCancel={cancel}
-                onLostPointerCapture={cancel}
-                onBlur={cancel}
-                onKeyDown={event => {
-                  if (!draggable || event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return
-                  if (event.key === 'Escape') {
-                    if (cancel()) event.preventDefault()
-                    return
-                  }
-                  const to = event.key === 'ArrowUp' ? index - 1
-                    : event.key === 'ArrowDown' ? index + 1
-                      : event.key === 'Home' ? 0
-                        : event.key === 'End' ? phrases.length - 1
-                          : undefined
-                  if (to === undefined || to < 0 || to >= phrases.length || to === index) return
-                  event.preventDefault()
-                  if (!preview && !event.repeat) void move(index, to, revision)
-                }}
+    <>
+      {phrases.length > MAX_CORNER_BUBBLES && (
+        <div className="dqp-top-note">{t('topBubblesHint', { count: MAX_CORNER_BUBBLES })}</div>
+      )}
+      <AnimatedRows
+        className="dqp-rows"
+        role="list"
+        label={t('phrasesRow')}
+        rowKeys={phrases.map(item => item.id)}
+        ready={!preview}
+        resetKey="dqp"
+      >
+        {phrases.map((item, index) => {
+          const lifted = preview?.from === index
+          const ariaName = item.label ? `${item.label} · ${item.text}` : item.text
+          const inCorner = index < MAX_CORNER_BUBBLES
+          return (
+            <div
+              key={item.id}
+              role="listitem"
+              className="dqp-row"
+              data-row-key={item.id}
+              data-corner={inCorner || undefined}
+              data-dragging={lifted || undefined}
+              style={preview ? { transform: `translateY(${rowOffset(preview, index)}px)` } : undefined}
+            >
+              {phrases.length > 1 && (
+                <div
+                  className="dqp-grip"
+                  data-action="drag"
+                  role="slider"
+                  aria-orientation="vertical"
+                  aria-label={`${t('drag')} · ${ariaName}`}
+                  title={t('drag')}
+                  aria-disabled={!draggable}
+                  aria-valuemin={1}
+                  aria-valuemax={phrases.length}
+                  aria-valuenow={(lifted ? preview.to : index) + 1}
+                  tabIndex={draggable ? 0 : -1}
+                  onPointerDown={event => start(event, index)}
+                  onPointerMove={track}
+                  onPointerUp={drop}
+                  onPointerCancel={cancel}
+                  onLostPointerCapture={cancel}
+                  onBlur={cancel}
+                  onKeyDown={event => {
+                    if (!draggable || event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return
+                    if (event.key === 'Escape') {
+                      if (cancel()) event.preventDefault()
+                      return
+                    }
+                    const to = event.key === 'ArrowUp' ? index - 1
+                      : event.key === 'ArrowDown' ? index + 1
+                        : event.key === 'Home' ? 0
+                          : event.key === 'End' ? phrases.length - 1
+                            : undefined
+                    if (to === undefined || to < 0 || to >= phrases.length || to === index) return
+                    event.preventDefault()
+                    if (!preview && !event.repeat) void move(index, to, revision)
+                  }}
+                >
+                  <IconDragDotsFillRegular size={16} aria-hidden="true" />
+                </div>
+              )}
+              <button
+                type="button"
+                className="dqp-edit"
+                data-action="edit"
+                aria-label={`${t('edit')} · ${ariaName}`}
+                title={t('edit')}
+                disabled={locked}
+                onClick={() => edit(index)}
               >
-                <IconDragDotsFillRegular size={16} aria-hidden="true" />
-              </div>
-            )}
-            <button
-              type="button"
-              className="dqp-edit"
-              data-action="edit"
-              aria-label={`${t('edit')} · ${ariaName}`}
-              title={t('edit')}
-              disabled={locked}
-              onClick={() => edit(index)}
-            >
-              <span className="dqp-summary">
-                <span className="dqp-summary-title">{item.displayLabel}</span>
-                {item.label || item.displayLabel !== item.text
-                  ? <span className="dqp-summary-text">{item.text}</span>
-                  : null}
-              </span>
-              <IconEditOutlineRegular size={16} aria-hidden="true" />
-            </button>
-            <Button
-              size="sm"
-              data-action="remove"
-              className="dqp-remove"
-              aria-label={`${t('remove')} · ${ariaName}`}
-              title={t('remove')}
-              disabled={locked}
-              onClick={() => remove(index)}
-            >
-              <IconTrashOutlineRegular size={16} aria-hidden="true" />
-            </Button>
-          </div>
-        )
-      })}
-    </AnimatedRows>
+                <span className="dqp-row-icon" data-corner={inCorner || undefined} aria-hidden="true">
+                  <Glyph paths={item.iconPaths} size={14} />
+                </span>
+                <span className="dqp-summary">
+                  <span className="dqp-summary-title">{item.displayLabel}</span>
+                  {item.label || item.displayLabel !== item.text
+                    ? <span className="dqp-summary-text">{item.text}</span>
+                    : null}
+                </span>
+                <IconEditOutlineRegular size={16} aria-hidden="true" />
+              </button>
+              <Button
+                size="sm"
+                data-action="remove"
+                className="dqp-remove"
+                aria-label={`${t('remove')} · ${ariaName}`}
+                title={t('remove')}
+                disabled={locked}
+                onClick={() => remove(index)}
+              >
+                <IconTrashOutlineRegular size={16} aria-hidden="true" />
+              </Button>
+            </div>
+          )
+        })}
+      </AnimatedRows>
+    </>
   )
 }
 
@@ -156,7 +175,7 @@ function ManagerModal({ t, form, request, onClose }: {
   const { phrases, revision, writable } = useQuickPhrasesForm(form)
   const [panel, setPanel] = useState<Panel | undefined>(() =>
     request.start === 'add'
-      ? { kind: 'edit', revision, label: '', text: request.initialText ?? '' }
+      ? { kind: 'edit', revision, icon: pickDefaultIcon(phrases), label: '', text: '' }
       : undefined,
   )
   const [error, setError] = useState<Exclude<SaveResult, 'ok'>>()
@@ -247,13 +266,13 @@ function ManagerModal({ t, form, request, onClose }: {
       return
     }
     if (panel.index === undefined) {
-      const added = serializePhrase({ id: makePhraseId(phrases), label: panel.label, text: panel.text })
+      const added = serializePhrase({ id: makePhraseId(phrases), icon: panel.icon, label: panel.label, text: panel.text }, phrases.length)
       void commit([...phrases, added], panel.revision, { index: phrases.length, action: 'edit' })
       return
     }
     const current = phrases[panel.index]
     if (!current) return setError('conflict')
-    const updated = serializePhrase({ id: current.id, label: panel.label, text: panel.text })
+    const updated = serializePhrase({ id: current.id, icon: panel.icon, label: panel.label, text: panel.text }, panel.index)
     void commit(phrases.map((item, idx) => (idx === panel.index ? updated : item)), panel.revision, { index: panel.index, action: 'edit' })
   }
 
@@ -302,7 +321,7 @@ function ManagerModal({ t, form, request, onClose }: {
           data-modal-autofocus={writable && phrases.length < MAX_PHRASES ? '' : undefined}
           icon={<IconPlusOutlineRegular size={16} />}
           disabled={locked || phrases.length >= MAX_PHRASES}
-          onClick={() => show({ kind: 'edit', revision, label: '', text: '' }, 'editor')}
+          onClick={() => show({ kind: 'edit', revision, icon: pickDefaultIcon(phrases), label: '', text: '' }, 'editor')}
         >
           {t('add')}
         </Button>
@@ -332,7 +351,7 @@ function ManagerModal({ t, form, request, onClose }: {
             move={move}
             edit={index => {
               const item = phrases[index]
-              if (item) show({ kind: 'edit', revision, index, label: item.label, text: item.text }, 'editor')
+              if (item) show({ kind: 'edit', revision, index, icon: item.icon, label: item.label, text: item.text }, 'editor')
             }}
             remove={index => {
               const item = phrases[index]
@@ -342,12 +361,43 @@ function ManagerModal({ t, form, request, onClose }: {
         ) : (
           <form className="dqp-fields" id={formId} onSubmit={submit}>
             {deleting ? (
-              <div className="dqp-summary">
-                <span className="dqp-summary-title">{panel.item.displayLabel}</span>
-                <span className="dqp-summary-text">{panel.item.text}</span>
+              <div className="dqp-remove-preview">
+                <span className="dqp-row-icon" data-corner="true" aria-hidden="true">
+                  <Glyph paths={panel.item.iconPaths} size={15} />
+                </span>
+                <div className="dqp-summary">
+                  <span className="dqp-summary-title">{panel.item.displayLabel}</span>
+                  <span className="dqp-summary-text">{panel.item.text}</span>
+                </div>
               </div>
             ) : (
               <>
+                <div className="dqp-field">
+                  <span>{t('iconField')}</span>
+                  <div className="dqp-icon-grid" role="radiogroup" aria-label={t('iconField')}>
+                    {PHRASE_ICONS.map(({ id }) => {
+                      const selected = panel.icon === id
+                      const name = t(`icon_${id}`)
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          aria-label={name}
+                          title={name}
+                          className="dqp-icon-choice"
+                          data-icon-option={id}
+                          data-selected={selected || undefined}
+                          disabled={locked || conflict}
+                          onClick={() => setPanel({ ...panel, icon: id })}
+                        >
+                          <Glyph paths={phraseIconPaths(id)} size={15} />
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
                 <label className="dqp-field" htmlFor={textId}>
                   <span>{t('textField')}</span>
                   <textarea

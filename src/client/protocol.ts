@@ -1,6 +1,9 @@
 /** Versioned client service protocol (`quickPhrases` v1) for optional companion presenters such as Whale post. */
 
+import type { PhraseIconId } from './icons.js'
+
 export const QUICK_PHRASES_SERVICE = 'quickPhrases' as const
+export const MAX_CORNER_BUBBLES = 4
 
 /** Structural observable snapshot contract (compatible with DSH HostObservable). */
 export interface ReadableSource<T> {
@@ -10,12 +13,15 @@ export interface ReadableSource<T> {
 
 export interface QuickPhraseRecord {
   readonly id: string
+  readonly icon?: string
   readonly label?: string
   readonly text: string
 }
 
 export interface QuickPhraseItem {
   readonly id: string
+  readonly icon: PhraseIconId
+  readonly iconPaths: readonly string[]
   readonly label: string
   readonly displayLabel: string
   readonly text: string
@@ -31,9 +37,7 @@ export interface QuickPhrasesStateSnapshot {
 export interface ActiveComposerSnapshot {
   readonly sessionId: string | null
   readonly hasDraft: boolean
-  readonly draft: string
   readonly draftRev: number
-  readonly lastEditAt: number
   readonly editable: boolean
   readonly menuOpen: boolean
   readonly appliedIds: readonly string[]
@@ -45,18 +49,17 @@ export interface QuickPhrasesPresenter {
   onSummon(): void
 }
 
-export type PhraseToggleResult = 'added' | 'removed' | 'noop'
+export type PhraseApplyResult = 'added' | 'noop'
 
 export interface OpenManagerOptions {
   readonly start?: 'list' | 'add'
-  readonly initialText?: string
 }
 
 export interface QuickPhrasesServiceV1 {
   readonly version: 1
   readonly state: ReadableSource<QuickPhrasesStateSnapshot>
   readonly composer: ReadableSource<ActiveComposerSnapshot>
-  togglePhrase(phraseId: string): PhraseToggleResult
+  applyPhrase(phraseId: string): PhraseApplyResult
   openManager(options?: OpenManagerOptions): void
   registerPresenter(presenter: QuickPhrasesPresenter): () => void
 }
@@ -73,7 +76,7 @@ export function isQuickPhrasesServiceV1(value: unknown): value is QuickPhrasesSe
   return record.version === 1
     && isReadable(record.state)
     && isReadable(record.composer)
-    && typeof record.togglePhrase === 'function'
+    && typeof record.applyPhrase === 'function'
     && typeof record.openManager === 'function'
     && typeof record.registerPresenter === 'function'
 }

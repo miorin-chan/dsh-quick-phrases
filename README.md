@@ -3,35 +3,35 @@
 [中文 README](README.zh.md) · [Design](DESIGN.md) · [Implementation & protocol](docs/README.md) ·
 [Changelog](CHANGELOG.md)
 
-**Quick phrases** keeps a whisper-quiet waterdrop anchor on the upper-right rim of the composer
-so you can tack frequently used postscripts onto your draft right before sending —
-and toggle them back off just as easily.
+**Quick phrases** illuminates the upper-right rounded corner of the composer
+with a soft rim glow whenever you have saved phrases (and stays completely bare when your list is empty).
+Glide into that tiny corner arc to bloom 1–4 buoyant circular icon bubbles; click one to pop it into the end
+of your draft while the remaining bubbles stay floating until you send.
 
-When **Whale post** (`@miorin/dsh-whale-post`) is also enabled, you can hand presentation off to it
-so a small whale surfaces by the composer edge with your phrase bubbles right before you send,
-keeping tool chrome to a minimum.
+When **Whale post** (`@miorin/dsh-whale-post`) is also enabled,
+grazing the glowing corner summons an on-duty mini whale beside the corner instead — she stays put
+across typing and sending until right-clicked, and breathes out your circular icon bubbles whenever you hover over her.
 
 ## Requirements
 
 - DeepSeek Harness `0.3.0-rc.4` or newer (`<0.3.1-0`).
-- Optional companion: `@miorin/dsh-whale-post` for organic pre-send whale breaching beside the composer.
+- Optional companion: `@miorin/dsh-whale-post` for the persistent on-duty shore whale presentation.
 
 ## Usage
 
-1. Click the faint waterdrop on the upper-right edge of the composer (or open **Plugins → Quick phrases**)
-   to add phrases you often append before sending — for example, a reminder to review
-   and keep the implementation concise.
-2. Give a phrase an optional short label, or leave it blank to derive one from the opening text.
-3. Click any phrase to append it cleanly to the end of your draft while keeping `@` references,
-   quotes, focus, and `⌘Z` undo intact.
-   Applied phrases light up with a check mark; click again to remove them cleanly without leaving spare blank lines.
-4. When your current draft is worth reusing, click **Save draft** inside the popover to turn it into a reusable phrase.
-5. Drag handles or press arrow keys inside the manager modal to reorder your list.
+1. Open **Plugins → Quick phrases** to add your first reusable phrases (for example, a reminder to review
+   and keep the implementation concise) and bind each to an icon from the built-in dev-context icon set.
+2. You can store many phrases and drag handles or press arrow keys to reorder them;
+   the first 4 appear as circular icon bubbles at the composer corner.
+3. Once at least one phrase is saved, the composer's upper-right rounded rim glows softly.
+   Right-click that glowing corner anytime to reopen the manager modal.
+4. Hover the glowing corner to bloom 1–4 circular bubbles (hover any bubble for its full text preview), then click
+   to pop it onto the end of your draft while keeping `@` references, quotes, focus, and single-step `⌘Z` undo intact.
+   Remaining bubbles stay afloat until you send; undoing with `⌘Z` naturally restores the popped bubble.
 
 ## Limits
 
 - Phrases are saved globally across sessions and workspaces through DSH's native settings form;
-  in read-only profiles, existing phrases can still be toggled in drafts while editing is disabled.
-- Standalone mode never pops up automatically; automatic pre-send surfacing is delegated exclusively
-  to Whale post when enabled.
+  in read-only profiles, existing phrases can still be applied to drafts while editing is disabled.
+- Zero phrases means zero corner glow or hit target; add the first phrase from the plugin detail page.
 - Phrases are always inserted visibly into the draft and never auto-sent.

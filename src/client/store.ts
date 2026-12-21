@@ -1,12 +1,12 @@
-/** Shared reactive controller backing the corner anchor, manager modal, settings page, and `quickPhrases` v1 service. */
+/** Shared reactive controller backing the glowing corner anchor, manager modal, settings page, and `quickPhrases` v1 service. */
 
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  appliedPhraseIds, isEditableDraft, planAppendPhrase, planRemovePhrase, projectDetectText,
+  appliedPhraseIds, findPhraseSpan, isEditableDraft, planAppendPhrase, projectDetectText,
   sanitizePhrases, type QuickPhrasesForm,
 } from './phrases.js'
 import type {
-  ActiveComposerSnapshot, OpenManagerOptions, PhraseToggleResult, QuickPhraseItem,
+  ActiveComposerSnapshot, OpenManagerOptions, PhraseApplyResult, QuickPhraseItem,
   QuickPhrasesPresenter, QuickPhrasesServiceV1, QuickPhrasesStateSnapshot, ReadableSource,
 } from './protocol.js'
 
@@ -17,13 +17,11 @@ export interface MountedComposer {
   readonly cardElement: HTMLElement | null
   readonly editorElement: HTMLElement | null
   readonly menuOpen: boolean
-  readonly lastEditAt: number
   readonly focusComposer: () => void
 }
 
 export interface ManagerDialogRequest {
   readonly start: 'list' | 'add'
-  readonly initialText?: string
 }
 
 export interface QuickPhrasesController {
@@ -36,16 +34,14 @@ export interface QuickPhrasesController {
   promoteComposer(key: number): void
   removeComposer(key: number): void
   summonPresenter(): boolean
-  togglePhraseForComposer(key: number, phraseId: string): PhraseToggleResult
+  applyPhraseForComposer(key: number, phraseId: string): PhraseApplyResult
   dispose(): void
 }
 
 const EMPTY_COMPOSER: ActiveComposerSnapshot = {
   sessionId: null,
   hasDraft: false,
-  draft: '',
   draftRev: 0,
-  lastEditAt: 0,
   editable: false,
   menuOpen: false,
   appliedIds: [],
@@ -56,14 +52,14 @@ const sameStrings = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((v, i) => v === b[i])
 
 const samePhrases = (a: readonly QuickPhraseItem[], b: readonly QuickPhraseItem[]) =>
-  a.length === b.length && a.every((v, i) => v.id === b[i].id && v.label === b[i].label && v.text === b[i].text)
+  a.length === b.length && a.every((v, i) =>
+    v.id === b[i].id && v.icon === b[i].icon && v.label === b[i].label && v.text === b[i].text,
+  )
 
 const sameComposer = (a: ActiveComposerSnapshot, b: ActiveComposerSnapshot) =>
   a.sessionId === b.sessionId
   && a.hasDraft === b.hasDraft
-  && a.draft === b.draft
   && a.draftRev === b.draftRev
-  && a.lastEditAt === b.lastEditAt
   && a.editable === b.editable
   && a.menuOpen === b.menuOpen
   && a.cardElement === b.cardElement
@@ -130,9 +126,7 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
       next = {
         sessionId: active.sessionId,
         hasDraft: active.inputState.draft.trim().length > 0,
-        draft: active.inputState.draft,
         draftRev: active.inputState.draftRev,
-        lastEditAt: active.lastEditAt,
         editable,
         menuOpen: active.menuOpen,
         appliedIds: detectText !== null ? appliedPhraseIds(detectText, stateStore.get().phrases) : [],
@@ -158,15 +152,14 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
 
   const unsubscribeForm = form.subscribe(recomputeState)
 
-  const applyToggle = (target: MountedComposer | null, phraseId: string): PhraseToggleResult => {
+  const applyPhrase = (target: MountedComposer | null, phraseId: string): PhraseApplyResult => {
     if (disposed || !target) return 'noop'
     const phrase = stateStore.get().phrases.find(item => item.id === phraseId)
     if (!phrase || !isEditableDraft(target.inputState)) return 'noop'
     const detectText = projectDetectText(target.editorElement, target.inputState)
-    if (detectText === null) return 'noop'
+    if (detectText === null || findPhraseSpan(detectText, phrase.text) !== null) return 'noop'
 
-    const removePlan = planRemovePhrase(detectText, phrase.text)
-    const plan = removePlan ?? planAppendPhrase(detectText, phrase.text)
+    const plan = planAppendPhrase(detectText, phrase.text)
     if (!plan) return 'noop'
 
     const span = { start: plan.start, end: plan.end, draftRev: target.inputState.draftRev }
@@ -176,12 +169,12 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
       return 'noop'
     }
     try { target.focusComposer() } catch {}
-    return removePlan ? 'removed' : 'added'
+    return 'added'
   }
 
   const openManager = (options?: OpenManagerOptions) => {
     if (disposed) return
-    dialogStore.set({ start: options?.start ?? 'list', initialText: options?.initialText })
+    dialogStore.set({ start: options?.start ?? 'list' })
   }
 
   const closeManager = () => {
@@ -204,7 +197,7 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
     version: 1,
     state: stateStore.source,
     composer: composerStore.source,
-    togglePhrase: phraseId => applyToggle(pickActiveComposer(), phraseId),
+    applyPhrase: phraseId => applyPhrase(pickActiveComposer(), phraseId),
     openManager,
     registerPresenter(presenter) {
       if (disposed || !presenter || typeof presenter.onSummon !== 'function') return () => {}
@@ -240,10 +233,10 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
       recomputeComposer()
     },
     summonPresenter,
-    togglePhraseForComposer(key, phraseId) {
+    applyPhraseForComposer(key, phraseId) {
       const target = composers.get(key) ?? pickActiveComposer()
       if (composers.has(key)) preferredComposerKey = key
-      return applyToggle(target, phraseId)
+      return applyPhrase(target, phraseId)
     },
     dispose() {
       if (disposed) return
