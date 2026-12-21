@@ -1,0 +1,22 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-settings'
+// Bundled schema constructors from @deepseek-ai/schemastery 3.20.1, src/index.ts.
+import Schema from '@deepseek-ai/schemastery'
+
+const nonBlank = () => Schema.string().pattern(/\S/)
+
+export const Config = Schema.object({
+  phrases: Schema.array(Schema.object({
+    id: nonBlank().max(64).required(),
+    label: Schema.string().max(48),
+    text: nonBlank().max(2000).required(),
+  })).default([]).volatile(),
+  handoffToWhalePost: Schema.boolean().default(true).volatile(),
+})
+
+/** The composer anchor, manager modal, and detail page share one revisioned Settings form. */
+export function apply(ctx: Context): void {
+  ctx.inject(['settings'], scope => {
+    scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
+  })
+}

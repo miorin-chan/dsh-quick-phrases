@@ -1,0 +1,5 @@
+# Activates the bundle. The Host half declares the volatile quick-phrases
+# Config schema; the Client half ships through package.json `dsh.client`.
+- insert:
+    - id: dsh-quick-phrases
+      name: '@miorin/dsh-quick-phrases'
