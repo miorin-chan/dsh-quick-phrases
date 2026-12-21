@@ -36,7 +36,7 @@ type Panel =
   | { kind: 'edit'; revision: number; index?: number; icon: PhraseIconId; label: string; text: string }
   | { kind: 'remove'; revision: number; index: number; item: QuickPhraseItem }
 
-type FocusTarget = 'add' | 'cancel' | 'editor' | { index: number; action: 'edit' | 'remove' | 'drag' }
+type FocusTarget = 'add' | 'cancel' | 'editor' | 'editor-end' | { index: number; action: 'edit' | 'remove' | 'drag' }
 
 function Glyph({ paths, size = 15 }: { readonly paths: readonly string[]; readonly size?: number }) {
   return (
@@ -185,7 +185,6 @@ function ManagerModal({ t, form, request, onClose }: {
   const cancelRef = useRef<HTMLButtonElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const selectEndRef = useRef(false)
   const focusRef = useRef<FocusTarget | undefined>(undefined)
   const formId = useId()
   const labelId = useId()
@@ -197,8 +196,9 @@ function ManagerModal({ t, form, request, onClose }: {
     focusRef.current = undefined
     const root = bodyRef.current
     let element: HTMLElement | null | undefined
-    if (target === 'editor') element = root?.querySelector<HTMLElement>('[data-modal-autofocus]') ?? root?.querySelector<HTMLElement>('textarea, input')
-    else if (target === 'add') element = addRef.current
+    if (target === 'editor' || target === 'editor-end') {
+      element = textareaRef.current ?? root?.querySelector<HTMLElement>('[data-modal-autofocus]') ?? root?.querySelector<HTMLElement>('textarea, input')
+    } else if (target === 'add') element = addRef.current
     else if (target !== 'cancel') {
       const row = root?.querySelectorAll<HTMLElement>('[data-row-key]')[target.index]
       element = row?.querySelector<HTMLElement>(`[data-action="${target.action}"]:not(:disabled, [aria-disabled=true])`)
@@ -206,6 +206,10 @@ function ManagerModal({ t, form, request, onClose }: {
     }
     if (!element || element.hasAttribute('disabled')) element = cancelRef.current ?? root
     element?.focus()
+    if (target === 'editor-end' && textareaRef.current && element === textareaRef.current) {
+      const end = textareaRef.current.value.length
+      textareaRef.current.setSelectionRange(end, end)
+    }
   })
 
   const locked = busy || !writable
@@ -226,16 +230,10 @@ function ManagerModal({ t, form, request, onClose }: {
   useLayoutEffect(() => {
     const node = textareaRef.current
     if (!node || editingText === undefined) return
-    if (selectEndRef.current) {
-      selectEndRef.current = false
-      node.focus()
-      const end = node.value.length
-      node.setSelectionRange(end, end)
-    }
     if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return
     const fit = () => {
       node.style.height = 'auto'
-      node.style.height = `${Math.min(240, Math.max(82, node.scrollHeight))}px`
+      node.style.height = `${Math.min(240, Math.max(82, node.scrollHeight + node.offsetHeight - node.clientHeight))}px`
     }
     fit()
     if (typeof ResizeObserver === 'undefined') return
@@ -288,7 +286,7 @@ function ManagerModal({ t, form, request, onClose }: {
   function acceptRecommendation() {
     if (!editing || !canAcceptRecommendation) return
     setError(undefined)
-    selectEndRef.current = true
+    focusRef.current = 'editor-end'
     setPanel({
       ...panel,
       text: recommendedText,
@@ -465,48 +463,42 @@ function ManagerModal({ t, form, request, onClose }: {
                       </button>
                     )}
                   </div>
-                  <div
-                    className="dqp-textarea-box"
-                    data-invalid={isDuplicate || error === 'invalid' || undefined}
-                    data-disabled={locked || conflict || undefined}
-                  >
-                    <textarea
-                      ref={textareaRef}
-                      id={textId}
-                      className="dqp-textarea"
-                      data-modal-autofocus=""
-                      maxLength={MAX_TEXT_LEN}
-                      placeholder={recommendedText}
-                      value={panel.text}
-                      disabled={locked || conflict}
-                      aria-invalid={isDuplicate || error === 'invalid' || undefined}
-                      onChange={event => {
-                        setError(undefined)
-                        setPanel({ ...panel, text: event.target.value })
-                      }}
-                      onKeyDown={event => {
-                        if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                        if (
-                          event.key === 'Tab'
-                          && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
-                          && canAcceptRecommendation
-                        ) {
-                          event.preventDefault()
-                          acceptRecommendation()
-                          return
-                        }
-                        if (
-                          event.key === 'Enter'
-                          && (event.metaKey || event.ctrlKey)
-                          && !event.shiftKey && !event.altKey
-                          && canSubmit
-                        ) {
-                          event.preventDefault()
-                          submitCurrent()
-                        }
-                      }}
-                    />
-                  </div>
+                  <textarea
+                    ref={textareaRef}
+                    id={textId}
+                    className="dqp-textarea"
+                    data-modal-autofocus=""
+                    maxLength={MAX_TEXT_LEN}
+                    placeholder={recommendedText}
+                    value={panel.text}
+                    disabled={locked || conflict}
+                    aria-invalid={isDuplicate || error === 'invalid' || undefined}
+                    onChange={event => {
+                      setError(undefined)
+                      setPanel({ ...panel, text: event.target.value })
+                    }}
+                    onKeyDown={event => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                      if (
+                        event.key === 'Tab'
+                        && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+                        && canAcceptRecommendation
+                      ) {
+                        event.preventDefault()
+                        acceptRecommendation()
+                        return
+                      }
+                      if (
+                        event.key === 'Enter'
+                        && (event.metaKey || event.ctrlKey)
+                        && !event.shiftKey && !event.altKey
+                        && canSubmit
+                      ) {
+                        event.preventDefault()
+                        submitCurrent()
+                      }
+                    }}
+                  />
                 </div>
                 <label className="dqp-field" htmlFor={labelId}>
                   <span>{t('labelField')}</span>
