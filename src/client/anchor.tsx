@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { clippingAncestors, cornerSpray, measureCornerRoom, outwardSide, sprayPoint, type CornerRoom } from './corner-spray.js'
 import type { NS } from './phrases.js'
 import { appliedPhraseIds, isEditableDraft, projectDetectText } from './phrases.js'
 import { MAX_CORNER_BUBBLES } from './protocol.js'
@@ -11,12 +12,7 @@ import { ANCHOR_STYLES } from './styles.js'
 
 let nextComposerKey = 1
 const POP_MS = 230
-const ARCH_Y: Record<number, readonly number[]> = {
-  1: [-4],
-  2: [-2, -8],
-  3: [0, -9, -4],
-  4: [3, -6, -10, -3],
-}
+const NO_ROOM: CornerRoom = { cornerRadius: 0, right: 0 }
 
 export type ComposerAnchorProps = PropsRuntime<'conversation.input.overlay'> & PropsLocale<typeof NS> & {
   readonly controller: QuickPhrasesController
@@ -27,6 +23,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const inputState = useInput(state => state)
   const state = useSyncExternalStore(controller.service.state.subscribe, controller.service.state.getSnapshot)
   const [armed, setArmed] = useState(false)
+  const [room, setRoom] = useState(NO_ROOM)
   const [menuOpen, setMenuOpen] = useState(false)
   const [popping, setPopping] = useState<ReadonlySet<string>>(() => new Set())
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -99,6 +96,23 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     })
   }, [controller, composerKey, sessionId, inputState, inputActions, menuOpen, focusComposer])
 
+  // The corner measures before blooming; keep following panel and window resizes while the bubbles stay out.
+  useEffect(() => {
+    const card = cardRef.current
+    if (!armed || !card) return
+    const measure = () => setRoom((prev) => {
+      const next = measureCornerRoom(card)
+      return prev.right === next.right && prev.cornerRadius === next.cornerRadius ? prev : next
+    })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    for (const el of [card, ...clippingAncestors(card)]) observer?.observe(el)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [armed])
+
   const editable = isEditableDraft(inputState)
   const topPhrases = useMemo(() => state.phrases.slice(0, MAX_CORNER_BUBBLES), [state.phrases])
   const applied = useMemo(() => {
@@ -116,6 +130,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       setArmed(false)
       return
     }
+    if (cardRef.current) setRoom(measureCornerRoom(cardRef.current))
     setArmed(true)
   }
 
@@ -140,7 +155,8 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const visibleBubbles = armed && !menuOpen
     ? topPhrases.filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
     : []
-  const archOffsets = ARCH_Y[visibleBubbles.length] ?? ARCH_Y[4]
+  const spray = cornerSpray(visibleBubbles.length, room)
+  const middle = (visibleBubbles.length - 1) / 2
   const cornerLabel = delegated ? t('cornerWhaleHint') : t('cornerHint')
 
   return (
@@ -154,7 +170,11 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       <style>{ANCHOR_STYLES}</style>
       {visibleBubbles.length > 0 && (
         <div
-          className="dqp-bubble-arc"
+          className="dqp-bubble-spray"
+          style={{
+            ['--dqp-corner-radius' as string]: `${room.cornerRadius}px`,
+            ['--dqp-spray-r' as string]: `${spray.radius}px`,
+          }}
           role="group"
           aria-label={t('heading')}
           data-dsh-quick-phrases-bubbles=""
@@ -162,17 +182,21 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         >
           {visibleBubbles.map((phrase, index) => {
             const isPopping = popping.has(phrase.id)
+            const angle = spray.angles[index]
+            const outward = sprayPoint(angle, 1)
             const tip = phrase.displayLabel
             const fullAria = phrase.label && phrase.label !== phrase.text
               ? `${phrase.label} · ${phrase.text}`
               : phrase.text
             return (
-              <Tooltip key={phrase.id} label={tip} side="top" delayMs={140} disabled={isPopping} portal>
+              <Tooltip key={phrase.id} label={tip} side={outwardSide(angle)} delayMs={140} disabled={isPopping} portal>
                 <span
                   className="dqp-bubble-slot"
                   style={{
-                    ['--dqp-arch' as string]: `${archOffsets[index] ?? 0}px`,
-                    ['--dqp-stagger' as string]: `${index * 42}ms`,
+                    ['--dqp-angle' as string]: `${angle}deg`,
+                    ['--dqp-out-x' as string]: outward.x.toFixed(3),
+                    ['--dqp-out-y' as string]: outward.y.toFixed(3),
+                    ['--dqp-stagger' as string]: `${Math.round(Math.abs(index - middle) * 45)}ms`,
                     ['--dqp-bob-dur' as string]: `${3.1 + (index % 3) * 0.45}s`,
                     ['--dqp-bob-delay' as string]: `${-index * 0.75}s`,
                   }}

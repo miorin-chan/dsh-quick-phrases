@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Sprayed the standalone corner bubbles diagonally out of the composer's rounded corner instead of a flat row,
+  falling back to an arc above the composer when the right side has no room.
+- Slimmed the glowing corner rim and kept its halo closer to the arc.
+
 ## 0.1.0
 
 - Initial release of `@miorin/dsh-quick-phrases` (常用附言):

@@ -1,5 +1,9 @@
 /** Scoped `.dqp-*` styles for the luminous upper-right corner arc, buoyant circular bubbles, and native manager modal. */
 
+/** A bubble's spot along its own angle, kept upright; interpolates along the arc when angles change. */
+const sprayTransform = (distance: number, scale: number) =>
+  `rotate(var(--dqp-angle)) translateY(calc(var(--dqp-spray-r) * ${-distance})) rotate(calc(var(--dqp-angle) * -1)) scale(${scale})`
+
 export const ANCHOR_STYLES = `
 .dqp-anchor-host {
   position: absolute; top: 0; right: 0; width: 0; height: 0; z-index: 18;
@@ -20,25 +24,25 @@ export const ANCHOR_STYLES = `
   background: transparent; cursor: pointer; outline: none; overflow: visible;
 }
 .dqp-corner::before {
-  content: ""; position: absolute; top: -22px; right: -22px; width: 64px; height: 64px;
+  content: ""; position: absolute; top: -12px; right: -12px; width: 44px; height: 44px;
   pointer-events: none;
   background: radial-gradient(circle at 50% 50%,
     color-mix(in srgb, var(--dqp-sky) 28%, transparent) 0%,
     color-mix(in srgb, var(--dqp-brand) 10%, transparent) 24%,
     transparent 50%);
-  opacity: 0.78;
+  opacity: 0.7;
   animation: dqp-rim-breathe 4.4s ease-in-out infinite;
   transition: opacity 200ms ease, transform 220ms ease;
 }
 .dqp-corner::after {
   content: ""; position: absolute; top: 1.5px; right: 1.5px; width: 28px; height: 28px;
   box-sizing: border-box; pointer-events: none;
-  border-top: 1.8px solid color-mix(in srgb, var(--dqp-sky) 86%, #ffffff 14%);
-  border-right: 1.8px solid color-mix(in srgb, var(--dqp-sky) 86%, #ffffff 14%);
+  border-top: 1.25px solid color-mix(in srgb, var(--dqp-sky) 86%, #ffffff 14%);
+  border-right: 1.25px solid color-mix(in srgb, var(--dqp-sky) 86%, #ffffff 14%);
   border-top-right-radius: var(--dsw-radius-panel, 20px);
-  -webkit-mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.85) 38%, transparent 74%);
-  mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.85) 38%, transparent 74%);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dqp-sky) 70%, transparent));
+  -webkit-mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.8) 32%, transparent 64%);
+  mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.8) 32%, transparent 64%);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--dqp-sky) 50%, transparent));
   opacity: 0.86;
   animation: dqp-rim-breathe 4.4s ease-in-out infinite;
   transition: opacity 180ms ease, filter 180ms ease;
@@ -58,32 +62,36 @@ body[data-ds-dark-theme] .dqp-corner::after {
 .dqp-corner[data-armed="true"]::after,
 .dqp-corner:focus-visible::after {
   opacity: 1;
-  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--dqp-sky) 88%, transparent));
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dqp-sky) 74%, transparent));
 }
 @media (hover: hover) {
   .dqp-corner:hover::before { opacity: 1; transform: scale(1.14); }
   .dqp-corner:hover::after {
     opacity: 1;
-    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--dqp-sky) 90%, transparent));
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dqp-sky) 74%, transparent));
   }
 }
 .dqp-corner:focus-visible {
   box-shadow: inset -2px 2px 0 0 var(--dsw-focus-ring-color, var(--dqp-brand));
 }
 
-/* Buoyant 1–4 circular icon bubbles fanning gently above the glowing corner */
-.dqp-bubble-arc {
-  pointer-events: none; position: absolute; right: 10px; bottom: 10px; z-index: 40;
-  display: flex; align-items: flex-end; gap: 8px; width: max-content;
+/* Buoyant 1–4 circular icon bubbles spraying out of the glowing corner, centered on its arc */
+.dqp-bubble-spray {
+  --dqp-bubble: 32px; pointer-events: none; position: absolute; z-index: 40; width: 0; height: 0;
+  left: calc(var(--dqp-corner-radius) * -1); top: var(--dqp-corner-radius);
 }
 .dqp-bubble-slot {
-  pointer-events: auto; display: inline-flex;
-  transform: translateY(var(--dqp-arch, 0px));
-  animation: dqp-bubble-bloom 320ms cubic-bezier(0.34, 1.48, 0.64, 1) var(--dqp-stagger, 0ms) both;
+  pointer-events: auto; position: absolute; display: inline-flex;
+  left: calc(var(--dqp-bubble) / -2); top: calc(var(--dqp-bubble) / -2);
+  transform: ${sprayTransform(1, 1)};
+  transition: transform 420ms cubic-bezier(0.3, 1.32, 0.5, 1) var(--dqp-stagger, 0ms), opacity 160ms ease var(--dqp-stagger, 0ms);
+}
+@starting-style {
+  .dqp-bubble-slot { opacity: 0; transform: ${sprayTransform(0.42, 0.3)}; }
 }
 .dqp-bubble {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 32px; height: 32px; padding: 0; border-radius: 50%; corner-shape: round; cursor: pointer;
+  width: var(--dqp-bubble); height: var(--dqp-bubble); padding: 0; border-radius: 50%; corner-shape: round; cursor: pointer;
   border: 1px solid color-mix(in srgb, var(--dqp-sky) 30%, var(--dqp-border));
   background: radial-gradient(circle at 30% 24%,
     rgba(255, 255, 255, 0.72) 0%,
@@ -109,7 +117,7 @@ body[data-ds-dark-theme] .dqp-bubble {
 @media (hover: hover) {
   .dqp-bubble:not(:disabled):hover {
     animation-play-state: paused;
-    transform: translateY(-2.5px) scale(1.11);
+    transform: translate(calc(var(--dqp-out-x) * 2.5px), calc(var(--dqp-out-y) * 2.5px)) scale(1.11);
     color: var(--dqp-brand);
     border-color: color-mix(in srgb, var(--dqp-brand) 52%, var(--dqp-border));
     box-shadow: 0 8px 18px color-mix(in srgb, var(--dqp-brand) 22%, rgba(15, 23, 42, 0.14)), inset 0 1px 1px rgba(255, 255, 255, 0.85);
@@ -129,13 +137,9 @@ body[data-ds-dark-theme] .dqp-bubble {
 }
 
 @keyframes dqp-rim-breathe { 0%, 100% { opacity: 0.62; } 50% { opacity: 0.94; } }
-@keyframes dqp-bubble-bloom {
-  0% { opacity: 0; transform: translate(12px, 14px) scale(0.32); }
-  100% { opacity: 1; transform: translate(0, var(--dqp-arch, 0px)) scale(1); }
-}
 @keyframes dqp-bubble-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2.4px); }
+  0%, 100% { translate: 0 0; }
+  50% { translate: calc(var(--dqp-out-x) * 2.4px) calc(var(--dqp-out-y) * 2.4px); }
 }
 @keyframes dqp-bubble-pop {
   0% { transform: scale(1); opacity: 1; }
@@ -149,11 +153,11 @@ body[data-ds-dark-theme] .dqp-bubble {
 
 @media (pointer: coarse) {
   .dqp-corner { width: 30px; height: 30px; }
-  .dqp-bubble { width: 36px; height: 36px; }
+  .dqp-bubble-spray { --dqp-bubble: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dqp-corner::before, .dqp-corner::after, .dqp-bubble { animation: none !important; transition-duration: 120ms; }
-  .dqp-bubble-slot { animation: none !important; }
+  .dqp-bubble-slot { transition: opacity 120ms ease; }
   .dqp-bubble[data-popping="true"] { opacity: 0; transition: opacity 120ms ease; }
   .dqp-bubble[data-popping="true"]::after { animation: none !important; }
 }

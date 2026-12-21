@@ -292,6 +292,38 @@ test('reorder helpers calculate placement and sibling offsets accurately', () =>
   assert.equal(client.rowOffset(down, 2), 0)
 })
 
+test('corner spray fans out to the right, and runs back along the top edge when the right side is blocked', () => {
+  const { cornerSpray, sprayPoint, outwardSide } = client
+  const cornerRadius = 28
+  // Offsets from the composer's upper-right corner: +x is right of the card, +y is below its top edge
+  const place = (n: number, right: number) => {
+    const { radius, angles } = cornerSpray(n, { cornerRadius, right })
+    return angles.map((angle) => {
+      const p = sprayPoint(angle, radius)
+      return { x: p.x - cornerRadius, y: p.y + cornerRadius }
+    })
+  }
+  for (const n of [1, 2, 3, 4]) {
+    for (const right of [0, 12, 40, 65, 66, 400]) {
+      const at = `n=${n} right=${right}`
+      const points = place(n, right)
+      assert.equal(points.length, n)
+      for (let i = 1; i < n; i += 1) {
+        assert.ok(Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) >= 36, `${at} never overlaps`)
+      }
+      for (const { x, y } of points) {
+        assert.ok(x + 16 <= Math.max(right, 4), `${at} stays clear of the right edge`)
+        assert.ok(y + 16 <= 0 || x - 16 >= 0 || Math.hypot(x + cornerRadius, y - cornerRadius) >= cornerRadius + 16, `${at} never covers the composer`)
+      }
+    }
+  }
+
+  // Four bubbles need 66px on the right: one pixel less falls back to the arc above the composer
+  assert.ok(place(4, 66).some(p => p.y > 0), 'enough room lets the last bubble settle beside the composer')
+  assert.ok(place(4, 65).every(p => p.y + 16 <= 0), 'blocked right side keeps every bubble above the composer')
+  assert.deepEqual([-58, 9, 28, 62, 108].map(outwardSide), ['left', 'top', 'top', 'right', 'right'])
+})
+
 test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
   const { dom, cleanup } = setupDom()
   const { createRoot } = await import('react-dom/client')
@@ -396,6 +428,8 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     assert.equal(initialBubbles.length, 4)
     assert.deepEqual(initialBubbles.map(b => b.getAttribute('data-phrase-id')), ['p1', 'p2', 'p3', 'p4'])
     assert.equal(initialBubbles[0].getAttribute('data-icon'), 'sparkle')
+    const slotAngles = () => [...anchorMount.querySelectorAll<HTMLElement>('.dqp-bubble-slot')].map(el => el.style.getPropertyValue('--dqp-angle'))
+    assert.deepEqual(slotAngles(), ['12deg', '44deg', '76deg', '108deg'], 'bubbles spray diagonally when the right side is free')
 
     // Click p1 -> appends via insertText, restores focus, pops and disappears, leaving p2/p3/p4 floating
     await act(async () => { initialBubbles[0].click() })
@@ -411,6 +445,7 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
       ['p2', 'p3', 'p4'],
       'remaining bubbles stay afloat until send',
     )
+    assert.deepEqual(slotAngles(), ['28deg', '62deg', '96deg'], 'remaining bubbles close ranks along the arc')
 
     // Undo (⌘Z restores original draft) -> p1 bubble naturally returns with zero extra state!
     await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })

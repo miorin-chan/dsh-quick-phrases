@@ -63,6 +63,7 @@ export function apply(ctx: Context): void {
   }, props => (props.view === 'page' ? createElement(QuickPhrasesSettings, { ...props, controller }) : null))), `${NS}: settings`)
 }
 
+export * from './corner-spray.js'
 export * from './icons.js'
 export { LABELS } from './locale.js'
 export * from './phrases.js'
