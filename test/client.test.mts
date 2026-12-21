@@ -503,12 +503,31 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
 
     // Companion presenter handoff: grazing corner summons presenter instead of blooming standalone bubbles
     let summoned = 0
+    let acceptSummon = true
     let unregisterPresenter = () => {}
     await act(async () => {
-      unregisterPresenter = service.registerPresenter({ id: 'whale-post', onSummon() { summoned += 1 } })
+      unregisterPresenter = service.registerPresenter({
+        id: 'whale-post',
+        onSummon() {
+          summoned += 1
+          return acceptSummon
+        },
+      })
     })
     await act(async () => { corner.click() })
     assert.equal(summoned, 1)
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null)
+
+    // When presenter declines (returns false, e.g. pond locked by active dialog), corner falls back to standalone bubbles
+    acceptSummon = false
+    await act(async () => { corner.click() })
+    assert.equal(summoned, 2)
+    assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), 'declined handoff falls back to standalone corner bubbles')
+
+    // Once presenter accepts again, grazing corner dismisses the fallback bubbles
+    acceptSummon = true
+    await act(async () => { corner.click() })
+    assert.equal(summoned, 3)
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null)
 
     // Presenter applies phrase via v1 service

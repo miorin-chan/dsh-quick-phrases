@@ -186,8 +186,7 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
     const latest = [...presenters.values()].at(-1)
     if (!latest) return false
     try {
-      latest.onSummon()
-      return true
+      return latest.onSummon() !== false
     } catch {
       return false
     }

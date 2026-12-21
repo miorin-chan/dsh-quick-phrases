@@ -46,7 +46,7 @@ export interface ActiveComposerSnapshot {
 
 export interface QuickPhrasesPresenter {
   readonly id: string
-  onSummon(): void
+  onSummon(): boolean | void
 }
 
 export type PhraseApplyResult = 'added' | 'noop'

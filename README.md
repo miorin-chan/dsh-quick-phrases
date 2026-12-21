@@ -9,8 +9,9 @@ Glide into that tiny corner arc to bloom 1–4 buoyant circular icon bubbles; cl
 of your draft while the remaining bubbles stay floating until you send.
 
 When **Whale post** (`@miorin/dsh-whale-post`) is also enabled,
-grazing the glowing corner summons an on-duty mini whale beside the corner instead — she stays put
-across typing and sending until right-clicked, and breathes out your circular icon bubbles whenever you hover over her.
+grazing the glowing corner summons a normal whale beside the corner under Whale post's shared whale cap instead —
+she stays put across typing and sending until right-clicked, and hovering any normal whale
+on screen breathes out your circular icon bubbles.
 
 ## Requirements
 

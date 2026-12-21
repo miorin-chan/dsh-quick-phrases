@@ -112,8 +112,9 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   }
 
   const triggerCorner = () => {
-    if (delegated) {
-      if (controller.summonPresenter()) return
+    if (delegated && controller.summonPresenter()) {
+      setArmed(false)
+      return
     }
     setArmed(true)
   }
@@ -136,7 +137,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     }, POP_MS))
   }
 
-  const visibleBubbles = armed && !delegated && !menuOpen
+  const visibleBubbles = armed && !menuOpen
     ? topPhrases.filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
     : []
   const archOffsets = ARCH_Y[visibleBubbles.length] ?? ARCH_Y[4]
@@ -200,7 +201,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         type="button"
         className="dqp-corner"
         data-dsh-quick-phrases-corner=""
-        data-armed={armed && !delegated ? 'true' : undefined}
+        data-armed={armed ? 'true' : undefined}
         aria-label={cornerLabel}
         title={t('cornerManageHint')}
         onMouseDown={e => e.preventDefault()}

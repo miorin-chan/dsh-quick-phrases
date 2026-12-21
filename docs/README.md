@@ -28,8 +28,8 @@
   通过 `inputActions.insertText` 单步追加附言以保留 `@` 引用、引用块与 `⌘Z` 撤销；
   已破泡状态直接由草稿 `appliedIds` 派生，按 `⌘Z` 撤销后对应圆泡零额外状态自然复原。
 - **弱耦合服务协议（`quickPhrases` v1）**：
-  通过 `ctx.provide('quickPhrases', service)` 暴露只读配置快照（含 `iconPaths`）、
-  当前活跃输入框快照、`applyPhrase`、`openManager` 与 `registerPresenter`。
+  通过 `ctx.provide('quickPhrases', service)` 暴露只读配置快照（含 `iconPaths`）、当前活跃输入框快照、`applyPhrase`、
+  `openManager` 与 `registerPresenter`（`onSummon()` 可返回 `false` 指示当前无法承接，由发光圆角临时回落独立气泡）。
   外部伴生插件（如 `@miorin/dsh-whale-post`）通过 `ctx.inject(['quickPhrases'], ...)` 弱连接即可承接呈现，
   卸载后自动回落为独立圆形气泡。
 
