@@ -224,6 +224,10 @@ test('curated icon set resolves defaults cleanly and all 8 locales have complete
   assert.equal(Object.keys(client.LABELS).length, 8)
   for (const [lang, table] of Object.entries(client.LABELS)) {
     assert.deepEqual(Object.keys(table).sort(), enKeys, `locale ${lang} matches en keys`)
+    for (const { id } of client.PHRASE_ICONS) {
+      assert.ok(table[`icon_${id}` as keyof typeof table].trim().length > 0, `${lang} icon_${id}`)
+      assert.ok(table[`preset_${id}` as keyof typeof table].trim().length > 0, `${lang} preset_${id}`)
+    }
   }
 })
 
@@ -433,22 +437,69 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     assert.ok(dialog, 'right-clicking glowing corner opens manager modal')
     assert.ok(dialog.querySelector('.dqp-top-note'), 'shows top-4 hint when >4 phrases exist')
 
-    // Add a new phrase via modal with explicit icon selection
+    // Add a new phrase via modal: auto-growing no-resize textarea + icon-matched Tab recommendation completion
     const addBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes('添加'))!
     await act(async () => { addBtn.click() })
+    const modalCss = modalMount.querySelector('style')?.textContent ?? ''
+    assert.match(modalCss, /\.dqp-textarea\s*\{[^}]*resize:\s*none/)
+    assert.match(modalCss, /\.dqp-textarea\s*\{[^}]*field-sizing:\s*content/)
+    assert.doesNotMatch(modalCss, /resize:\s*vertical/)
+
+    const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    const labelInput = dialog.querySelector<HTMLInputElement>('input')!
     const boltChoice = dialog.querySelector<HTMLButtonElement>('[data-icon-option="bolt"]')!
     assert.ok(boltChoice)
+    assert.ok(dialog.querySelector('[data-action="accept-recommendation"]'), 'shows Tab fill hint when textarea is empty')
     await act(async () => { boltChoice.click() })
-    const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    assert.equal(textarea.placeholder, client.LABELS.zh.preset_bolt)
+    assert.equal(labelInput.placeholder, client.LABELS.zh.icon_bolt)
+
+    // Shift+Tab never hijacks backward focus navigation
+    const shiftTab = new dom.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => { textarea.dispatchEvent(shiftTab) })
+    assert.equal(shiftTab.defaultPrevented, false)
+    assert.equal(textarea.value, '')
+
+    // Plain Tab on empty textarea fills icon-matched phrase + label and puts caret at end
+    const tabFill = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => { textarea.dispatchEvent(tabFill) })
+    assert.equal(tabFill.defaultPrevented, true)
+    assert.equal(textarea.value, client.LABELS.zh.preset_bolt)
+    assert.equal(labelInput.value, client.LABELS.zh.icon_bolt)
+    assert.equal(textarea.selectionStart, textarea.value.length)
+    assert.equal(dialog.querySelector('[data-action="accept-recommendation"]'), null)
+
+    // Pressing Tab again once filled lets focus advance normally
+    const tabNext = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => { textarea.dispatchEvent(tabNext) })
+    assert.equal(tabNext.defaultPrevented, false)
+
+    // Tab completion preserves an explicit custom label if already typed
+    const setTextarea = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!
+    const setInput = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!
-      setter.call(textarea, '最后再跑一遍基准测试')
+      setTextarea.call(textarea, '')
+      textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      setInput.call(labelInput, '性能守卫')
+      labelInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    const tabPreserve = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => { textarea.dispatchEvent(tabPreserve) })
+    assert.equal(tabPreserve.defaultPrevented, true)
+    assert.equal(textarea.value, client.LABELS.zh.preset_bolt)
+    assert.equal(labelInput.value, '性能守卫')
+
+    // User can still replace with custom text and submit via ⌘Enter
+    await act(async () => {
+      setTextarea.call(textarea, '最后再跑一遍基准测试')
       textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
     })
-    const saveBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes('保存'))!
-    await act(async () => { saveBtn.click() })
+    await act(async () => {
+      textarea.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+    })
     assert.equal(service.state.getSnapshot().phrases.length, 6)
     assert.equal(service.state.getSnapshot().phrases[5].icon, 'bolt')
+    assert.equal(service.state.getSnapshot().phrases[5].label, '性能守卫')
 
     // Companion presenter handoff: grazing corner summons presenter instead of blooming standalone bubbles
     let summoned = 0

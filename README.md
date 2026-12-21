@@ -20,7 +20,8 @@ across typing and sending until right-clicked, and breathes out your circular ic
 ## Usage
 
 1. Open **Plugins → Quick phrases** to add your first reusable phrases (for example, a reminder to review
-   and keep the implementation concise) and bind each to an icon from the built-in dev-context icon set.
+   and keep the implementation concise) and bind each to an icon from the built-in dev-context icon set;
+   when the phrase box is empty, press `Tab` to fill the selected icon's recommended phrase and short label directly.
 2. You can store many phrases and drag handles or press arrow keys to reorder them;
    the first 4 appear as circular icon bubbles at the composer corner.
 3. Once at least one phrase is saved, the composer's upper-right rounded rim glows softly.

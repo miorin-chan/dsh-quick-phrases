@@ -184,6 +184,8 @@ function ManagerModal({ t, form, request, onClose }: {
   const bodyRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const selectEndRef = useRef(false)
   const focusRef = useRef<FocusTarget | undefined>(undefined)
   const formId = useId()
   const labelId = useId()
@@ -209,11 +211,38 @@ function ManagerModal({ t, form, request, onClose }: {
   const locked = busy || !writable
   const editing = panel?.kind === 'edit'
   const deleting = panel?.kind === 'remove'
+  const editingText = editing ? panel.text : undefined
   const conflict = panel !== undefined && (panel.revision !== revision || error === 'conflict')
   const normalizedText = editing ? normalizePhraseText(panel.text) : ''
   const isDuplicate = editing && normalizedText.length > 0
     && phrases.some((item, index) => index !== panel.index && item.text === normalizedText)
   const atLimit = editing && panel.index === undefined && phrases.length >= MAX_PHRASES
+  const recommendedText = editing ? t(`preset_${panel.icon}`) : ''
+  const recommendedLabel = editing ? t(`icon_${panel.icon}`) : ''
+  const canAcceptRecommendation = editing && !locked && !conflict
+    && panel.text.length === 0 && recommendedText.length > 0
+
+  // Smooth auto-grow fallback when CSS `field-sizing: content` is unavailable.
+  useLayoutEffect(() => {
+    const node = textareaRef.current
+    if (!node || editingText === undefined) return
+    if (selectEndRef.current) {
+      selectEndRef.current = false
+      node.focus()
+      const end = node.value.length
+      node.setSelectionRange(end, end)
+    }
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return
+    const fit = () => {
+      node.style.height = 'auto'
+      node.style.height = `${Math.min(240, Math.max(82, node.scrollHeight))}px`
+    }
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [editingText])
 
   const validation = !writable ? t('readOnly')
     : conflict ? t('conflict')
@@ -256,8 +285,18 @@ function ManagerModal({ t, form, request, onClose }: {
     show(undefined, target)
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault()
+  function acceptRecommendation() {
+    if (!editing || !canAcceptRecommendation) return
+    setError(undefined)
+    selectEndRef.current = true
+    setPanel({
+      ...panel,
+      text: recommendedText,
+      label: panel.label.trim().length === 0 ? recommendedLabel : panel.label,
+    })
+  }
+
+  function submitCurrent() {
     if (!panel || !canSubmit) return
     if (deleting) {
       const next = phrases.filter((_, idx) => idx !== panel.index)
@@ -274,6 +313,11 @@ function ManagerModal({ t, form, request, onClose }: {
     if (!current) return setError('conflict')
     const updated = serializePhrase({ id: current.id, icon: panel.icon, label: panel.label, text: panel.text }, panel.index)
     void commit(phrases.map((item, idx) => (idx === panel.index ? updated : item)), panel.revision, { index: panel.index, action: 'edit' })
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    submitCurrent()
   }
 
   async function move(from: number, to: number, expected: number) {
@@ -390,7 +434,13 @@ function ManagerModal({ t, form, request, onClose }: {
                           data-icon-option={id}
                           data-selected={selected || undefined}
                           disabled={locked || conflict}
-                          onClick={() => setPanel({ ...panel, icon: id })}
+                          onMouseDown={event => {
+                            if (panel.text.length === 0) event.preventDefault()
+                          }}
+                          onClick={event => {
+                            setPanel({ ...panel, icon: id })
+                            if (event.detail > 0 && panel.text.length === 0) textareaRef.current?.focus()
+                          }}
                         >
                           <Glyph paths={phraseIconPaths(id)} size={15} />
                         </button>
@@ -398,29 +448,72 @@ function ManagerModal({ t, form, request, onClose }: {
                     })}
                   </div>
                 </div>
-                <label className="dqp-field" htmlFor={textId}>
-                  <span>{t('textField')}</span>
-                  <textarea
-                    id={textId}
-                    className="dqp-textarea"
-                    data-modal-autofocus=""
-                    maxLength={MAX_TEXT_LEN}
-                    placeholder={t('textPlaceholder')}
-                    value={panel.text}
-                    disabled={locked || conflict}
-                    aria-invalid={isDuplicate || error === 'invalid' || undefined}
-                    onChange={event => {
-                      setError(undefined)
-                      setPanel({ ...panel, text: event.target.value })
-                    }}
-                  />
-                </label>
+                <div className="dqp-field">
+                  <div className="dqp-field-head">
+                    <label htmlFor={textId}>{t('textField')}</label>
+                    {canAcceptRecommendation && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="dqp-tab-hint"
+                        data-action="accept-recommendation"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={acceptRecommendation}
+                      >
+                        <kbd className="dqp-kbd">Tab</kbd>
+                        <span>{t('tabFillHint')}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    className="dqp-textarea-box"
+                    data-invalid={isDuplicate || error === 'invalid' || undefined}
+                    data-disabled={locked || conflict || undefined}
+                  >
+                    <textarea
+                      ref={textareaRef}
+                      id={textId}
+                      className="dqp-textarea"
+                      data-modal-autofocus=""
+                      maxLength={MAX_TEXT_LEN}
+                      placeholder={recommendedText}
+                      value={panel.text}
+                      disabled={locked || conflict}
+                      aria-invalid={isDuplicate || error === 'invalid' || undefined}
+                      onChange={event => {
+                        setError(undefined)
+                        setPanel({ ...panel, text: event.target.value })
+                      }}
+                      onKeyDown={event => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                        if (
+                          event.key === 'Tab'
+                          && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+                          && canAcceptRecommendation
+                        ) {
+                          event.preventDefault()
+                          acceptRecommendation()
+                          return
+                        }
+                        if (
+                          event.key === 'Enter'
+                          && (event.metaKey || event.ctrlKey)
+                          && !event.shiftKey && !event.altKey
+                          && canSubmit
+                        ) {
+                          event.preventDefault()
+                          submitCurrent()
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
                 <label className="dqp-field" htmlFor={labelId}>
                   <span>{t('labelField')}</span>
                   <Input
                     id={labelId}
                     maxLength={MAX_LABEL_LEN}
-                    placeholder={t('labelPlaceholder')}
+                    placeholder={recommendedLabel}
                     value={panel.label}
                     disabled={locked || conflict}
                     onChange={event => {

@@ -10,7 +10,8 @@
   - Standalone mode blooms 1–4 buoyant circular icon bubbles on corner hover and keeps them afloat until send;
     clicking pops a bubble into the draft while keeping `@` references, quotes, focus,
     and single-step `⌘Z` undo (undoing naturally restores the bubble).
-  - Shared DSH-native manager modal supporting icon binding, add, edit, delete confirmation,
+  - Shared DSH-native manager modal supporting icon binding, auto-growing phrase editor (no manual resize handle),
+    `Tab` completion of icon-matched recommended phrases, add, edit, delete confirmation,
     and drag/keyboard reordering (first 4 appear at the corner).
   - Versioned `quickPhrases` v1 client service allowing optional companion presentation handoff
     to `@miorin/dsh-whale-post`.
