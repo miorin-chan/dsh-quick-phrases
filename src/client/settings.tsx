@@ -15,11 +15,7 @@ type Props = PropsRuntime<'plugins.bundle.config'> & PropsLocale<typeof NS> & {
   readonly controller: QuickPhrasesController
 }
 
-export function QuickPhrasesSettings(props: Props) {
-  return props.view === 'page' ? <SettingsBody {...props} /> : null
-}
-
-function SettingsBody({ t, controller }: Props) {
+export function QuickPhrasesSettings({ t, controller }: Props) {
   const { status, writable, revision, phrases, handoffToWhalePost } = useQuickPhrasesForm(controller.form)
   const serviceState = useSyncExternalStore(controller.service.state.subscribe, controller.service.state.getSnapshot)
   const [pendingHandoff, setPendingHandoff] = useState<boolean>()
@@ -33,19 +29,13 @@ function SettingsBody({ t, controller }: Props) {
   const heading = t('heading')
   const phrasesTitle = status !== 'ready'
     ? t('phrasesRow')
-    : hasPhrases
-      ? `${t('phrasesRow')} (${phrases.length})`
-      : t('empty')
+    : hasPhrases ? `${t('phrasesRow')} (${phrases.length})` : t('empty')
   const phrasesFeedback = status === 'loading'
     ? { text: t('loading'), tone: 'status' as const }
-    : !writable
-      ? { text: t('readOnly'), tone: 'status' as const }
-      : undefined
+    : !writable ? { text: t('readOnly'), tone: 'status' as const } : undefined
   const handoffHint = !checked
     ? t('handoffHintOff')
-    : connected
-      ? t('handoffHintConnected')
-      : t('handoffHintWaiting')
+    : connected ? t('handoffHintConnected') : t('handoffHintWaiting')
 
   async function toggleHandoff() {
     if (locked) return
@@ -55,8 +45,6 @@ function SettingsBody({ t, controller }: Props) {
     try {
       const result = await saveHandoff(controller.form, next, revision)
       if (result !== 'ok') setFailure(result)
-    } catch {
-      setFailure('saveFailed')
     } finally {
       setPendingHandoff(undefined)
     }

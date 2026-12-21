@@ -26,13 +26,19 @@ const WIDE_CHAR_RE =
   /[\u1100-\u115f\u2e80-\u303e\u3040-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97c\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/
 const CJK_BOUNDARY_PUNCT_RE = /[。！？；，、：）》」』】]/
 
-/** Trim and collapse outer newlines; internal paragraphs stay intact. */
+const countNewlines = (text: string) => (text.match(/\n/g) ?? []).length
+
+/** Trim and normalize line endings; internal paragraphs stay intact. */
 export function normalizePhraseText(raw: string): string {
   return raw.replace(/\r\n?/g, '\n').trim()
 }
 
 export function normalizePhraseLabel(raw: string | undefined): string {
   return (raw ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL_LEN)
+}
+
+export function isEditableDraft(state: Pick<InputState, 'phase' | 'draft'>): boolean {
+  return state.phase === 'plain' && !state.draft.trimStart().startsWith('/')
 }
 
 /** Visual column width (CJK/fullwidth = 2, Latin/digits = 1) for compact pill labels. */
@@ -48,7 +54,7 @@ export function deriveDisplayLabel(text: string, label?: string, maxCols = 24): 
   const firstLine = normalizePhraseText(text)
     .split('\n')
     .map(line => line.replace(/\s+/g, ' ').trim())
-    .find(line => line.length > 0) ?? ''
+    .find(Boolean) ?? ''
   if (visualWidth(firstLine) <= maxCols) return firstLine
   let out = ''
   let cols = 0
@@ -64,11 +70,11 @@ export function deriveDisplayLabel(text: string, label?: string, maxCols = 24): 
 
 export function makePhraseId(existing: readonly Pick<QuickPhraseRecord, 'id'>[]): string {
   const taken = new Set(existing.map(item => item.id))
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const raw = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+  for (let i = 0; i < 8; i++) {
+    const id = typeof crypto?.randomUUID === 'function'
       ? `qp-${crypto.randomUUID().slice(0, 8)}`
       : `qp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    if (!taken.has(raw)) return raw
+    if (!taken.has(id)) return id
   }
   let n = existing.length + 1
   while (taken.has(`qp-${n}`)) n += 1
@@ -107,17 +113,14 @@ export function serializePhrase(item: QuickPhraseRecord): QuickPhraseRecord {
  */
 export function clipboardToDetectFallback(draft: string, occurrences: readonly DraftOccurrence[] = []): string {
   if (occurrences.length === 0) return draft
-  const sorted = [...occurrences].sort((a, b) => a.offset - b.offset)
   let out = ''
   let cursor = 0
-  for (const occ of sorted) {
+  for (const occ of [...occurrences].sort((a, b) => a.offset - b.offset)) {
     if (occ.offset < cursor || occ.offset + occ.length > draft.length) return draft
-    out += draft.slice(cursor, occ.offset)
-    out += ATOMIC_CHAR
+    out += `${draft.slice(cursor, occ.offset)}${ATOMIC_CHAR}`
     cursor = occ.offset + occ.length
   }
-  out += draft.slice(cursor)
-  return out
+  return out + draft.slice(cursor)
 }
 
 function matchesClipboardFragments(parts: readonly string[], draft: string): boolean {
@@ -137,10 +140,12 @@ function matchesClipboardFragments(parts: readonly string[], draft: string): boo
 
 /**
  * Read-only DOM projection of DSH's composer contenteditable into detect coordinates
- * (each chip/quote occupies one U+FFFC atom). Mirrors the verified `dsh-draft-glossary`
- * approach for DSH 0.3.0-rc.4 without ever touching Lexical internals.
+ * (each chip/quote occupies one U+FFFC atom), matching DSH 0.3.0-rc.4 without Lexical internals.
  */
-export function projectDetectText(editor: HTMLElement | null | undefined, state: Pick<InputState, 'draft' | 'occurrences' | 'phase'>): string | null {
+export function projectDetectText(
+  editor: HTMLElement | null | undefined,
+  state: Pick<InputState, 'draft' | 'occurrences' | 'phase'>,
+): string | null {
   if (state.phase !== 'plain') return null
   if (!editor || !editor.isContentEditable) return clipboardToDetectFallback(state.draft, state.occurrences)
   if (editor.hasAttribute('data-composer-composing')) return null
@@ -188,10 +193,9 @@ export function projectDetectText(editor: HTMLElement | null | undefined, state:
     if (i > 0) { text += '\n'; append('\n') }
     if (!visit(blocks[i])) return clipboardToDetectFallback(state.draft, state.occurrences)
   }
-  if (refIndex !== state.occurrences.length || !matchesClipboardFragments(fragments, state.draft)) {
-    return clipboardToDetectFallback(state.draft, state.occurrences)
-  }
-  return text
+  return refIndex === state.occurrences.length && matchesClipboardFragments(fragments, state.draft)
+    ? text
+    : clipboardToDetectFallback(state.draft, state.occurrences)
 }
 
 export interface DetectEditPlan {
@@ -200,22 +204,10 @@ export interface DetectEditPlan {
   readonly replacement: string
 }
 
-function isLineStartBoundary(text: string, idx: number): boolean {
-  let i = idx - 1
-  while (i >= 0 && (text[i] === ' ' || text[i] === '\t')) i -= 1
-  return i < 0 || text[i] === '\n'
-}
-
-function isLineEndBoundary(text: string, idx: number): boolean {
-  let i = idx
-  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1
-  return i >= text.length || text[i] === '\n'
-}
-
-function isSoftStartBoundary(text: string, idx: number): boolean {
-  if (idx === 0) return true
-  const prev = text[idx - 1]
-  return prev === '\n' || prev === ' ' || prev === '\t' || prev === ATOMIC_CHAR || CJK_BOUNDARY_PUNCT_RE.test(prev)
+function isLineBoundary(text: string, idx: number, dir: -1 | 1): boolean {
+  let i = dir === -1 ? idx - 1 : idx
+  while (i >= 0 && i < text.length && (text[i] === ' ' || text[i] === '\t')) i += dir
+  return i < 0 || i >= text.length || text[i] === '\n'
 }
 
 /**
@@ -226,42 +218,29 @@ export function findPhraseSpan(detectText: string, phraseText: string): { readon
   const needle = normalizePhraseText(phraseText)
   if (!needle || detectText.length < needle.length) return null
 
-  let pos = detectText.lastIndexOf(needle)
-  while (pos !== -1) {
+  for (let pos = detectText.lastIndexOf(needle); pos !== -1; pos = pos === 0 ? -1 : detectText.lastIndexOf(needle, pos - 1)) {
     const end = pos + needle.length
-    if (isLineStartBoundary(detectText, pos) && isLineEndBoundary(detectText, end)) {
+    if (isLineBoundary(detectText, pos, -1) && isLineBoundary(detectText, end, 1)) {
       return { start: pos, end }
     }
-    pos = pos === 0 ? -1 : detectText.lastIndexOf(needle, pos - 1)
   }
 
-  // Fallback: match at the very end of the draft (modulo trailing whitespace) on a soft boundary.
   const trimmedEnd = detectText.trimEnd()
-  if (trimmedEnd.endsWith(needle)) {
-    const start = trimmedEnd.length - needle.length
-    if (isSoftStartBoundary(trimmedEnd, start)) {
-      return { start, end: trimmedEnd.length }
-    }
-  }
-  return null
-}
-
-/** Return the separator to put before an appended phrase so at most one blank line divides paragraphs. */
-export function separatorForAppend(detectText: string): string {
-  const tail = /\s*$/.exec(detectText)?.[0] ?? ''
-  const newlines = (tail.match(/\n/g) ?? []).length
-  if (newlines === 0) return '\n\n'
-  return newlines >= 2 ? '' : '\n'
+  if (!trimmedEnd.endsWith(needle)) return null
+  const start = trimmedEnd.length - needle.length
+  const prev = start > 0 ? trimmedEnd[start - 1] : ''
+  const softStart = start === 0 || prev === '\n' || prev === ' ' || prev === '\t'
+    || prev === ATOMIC_CHAR || CJK_BOUNDARY_PUNCT_RE.test(prev)
+  return softStart ? { start, end: trimmedEnd.length } : null
 }
 
 /** Plan a single atomic detect-coordinate edit that appends `phraseText` to the end of the draft. */
 export function planAppendPhrase(detectText: string, phraseText: string): DetectEditPlan | null {
   const needle = normalizePhraseText(phraseText)
   if (!needle) return null
-  if (detectText.trim() === '') {
-    return { start: 0, end: detectText.length, replacement: needle }
-  }
-  const sep = separatorForAppend(detectText)
+  if (detectText.trim() === '') return { start: 0, end: detectText.length, replacement: needle }
+  const newlines = countNewlines(/\s*$/.exec(detectText)?.[0] ?? '')
+  const sep = newlines >= 2 ? '' : '\n'.repeat(2 - newlines)
   return { start: detectText.length, end: detectText.length, replacement: `${sep}${needle}` }
 }
 
@@ -273,51 +252,26 @@ export function planRemovePhrase(detectText: string, phraseText: string): Detect
   const match = findPhraseSpan(detectText, phraseText)
   if (!match) return null
 
-  // Expand over surrounding whitespace on the same line or separator blank lines.
   let beforeWs = match.start
   while (beforeWs > 0 && /\s/.test(detectText[beforeWs - 1])) beforeWs -= 1
   let afterWs = match.end
   while (afterWs < detectText.length && /\s/.test(detectText[afterWs])) afterWs += 1
 
-  const hasBefore = beforeWs > 0
-  const hasAfter = afterWs < detectText.length
+  if (beforeWs === 0 && afterWs === detectText.length) return { start: 0, end: detectText.length, replacement: '' }
+  if (afterWs === detectText.length) return { start: beforeWs, end: detectText.length, replacement: '' }
+  if (beforeWs === 0) return { start: 0, end: afterWs, replacement: '' }
 
-  if (!hasBefore && !hasAfter) {
-    return { start: 0, end: detectText.length, replacement: '' }
-  }
-  if (hasBefore && !hasAfter) {
-    // At the end of the draft: eat the separator before it and any trailing whitespace.
-    return { start: beforeWs, end: detectText.length, replacement: '' }
-  }
-  if (!hasBefore && hasAfter) {
-    // At the start of the draft: eat leading whitespace and separator before the next block.
-    return { start: 0, end: afterWs, replacement: '' }
-  }
-
-  // In the middle of two blocks: keep a clean single blank-line (or newline/space) join.
-  const beforeChunk = detectText.slice(beforeWs, match.start)
-  const afterChunk = detectText.slice(match.end, afterWs)
-  const newlinesBefore = (beforeChunk.match(/\n/g) ?? []).length
-  const newlinesAfter = (afterChunk.match(/\n/g) ?? []).length
-  const join = Math.max(newlinesBefore, newlinesAfter) >= 2
-    ? '\n\n'
-    : Math.max(newlinesBefore, newlinesAfter) === 1
-      ? '\n'
-      : ' '
+  const maxNewlines = Math.max(
+    countNewlines(detectText.slice(beforeWs, match.start)),
+    countNewlines(detectText.slice(match.end, afterWs)),
+  )
+  const join = maxNewlines >= 2 ? '\n\n' : maxNewlines === 1 ? '\n' : ' '
   return { start: beforeWs, end: afterWs, replacement: join }
 }
 
 export function appliedPhraseIds(detectText: string, phrases: readonly QuickPhraseItem[]): string[] {
   if (!detectText.trim() || phrases.length === 0) return []
-  const out: string[] = []
-  for (const phrase of phrases) {
-    if (findPhraseSpan(detectText, phrase.text) !== null) out.push(phrase.id)
-  }
-  return out
-}
-
-export function samePhraseText(a: string, b: string): boolean {
-  return normalizePhraseText(a) === normalizePhraseText(b)
+  return phrases.filter(phrase => findPhraseSpan(detectText, phrase.text) !== null).map(phrase => phrase.id)
 }
 
 async function saveField(

@@ -2,7 +2,7 @@
 
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  appliedPhraseIds, findPhraseSpan, planAppendPhrase, planRemovePhrase, projectDetectText,
+  appliedPhraseIds, isEditableDraft, planAppendPhrase, planRemovePhrase, projectDetectText,
   sanitizePhrases, type QuickPhrasesForm,
 } from './phrases.js'
 import type {
@@ -32,8 +32,9 @@ export interface QuickPhrasesController {
   readonly dialog: ReadableSource<ManagerDialogRequest | null>
   openManager(options?: OpenManagerOptions): void
   closeManager(): void
-  registerComposer(key: number, entry: MountedComposer): () => void
-  updateComposer(key: number, entry: MountedComposer, promote?: boolean): void
+  syncComposer(key: number, entry: MountedComposer, promote?: boolean): void
+  promoteComposer(key: number): void
+  removeComposer(key: number): void
   summonPresenter(): boolean
   togglePhraseForComposer(key: number, phraseId: string): PhraseToggleResult
   dispose(): void
@@ -51,23 +52,22 @@ const EMPTY_COMPOSER: ActiveComposerSnapshot = {
   cardElement: null,
 }
 
-function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}
+const sameStrings = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i])
 
-function samePhrases(a: readonly QuickPhraseItem[], b: readonly QuickPhraseItem[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].label !== b[i].label || a[i].text !== b[i].text) return false
-  }
-  return true
-}
+const samePhrases = (a: readonly QuickPhraseItem[], b: readonly QuickPhraseItem[]) =>
+  a.length === b.length && a.every((v, i) => v.id === b[i].id && v.label === b[i].label && v.text === b[i].text)
 
-function isEditableDraft(state: InputState): boolean {
-  return state.phase === 'plain' && !state.draft.trimStart().startsWith('/')
-}
+const sameComposer = (a: ActiveComposerSnapshot, b: ActiveComposerSnapshot) =>
+  a.sessionId === b.sessionId
+  && a.hasDraft === b.hasDraft
+  && a.draft === b.draft
+  && a.draftRev === b.draftRev
+  && a.lastEditAt === b.lastEditAt
+  && a.editable === b.editable
+  && a.menuOpen === b.menuOpen
+  && a.cardElement === b.cardElement
+  && sameStrings(a.appliedIds, b.appliedIds)
 
 function createObservable<T>(initial: T) {
   let value = initial
@@ -80,7 +80,7 @@ function createObservable<T>(initial: T) {
     },
     source: {
       getSnapshot: () => value,
-      subscribe: (listener: () => void) => {
+      subscribe(listener: () => void) {
         listeners.add(listener)
         return () => { listeners.delete(listener) }
       },
@@ -123,12 +123,11 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
   const recomputeComposer = () => {
     if (disposed) return
     const active = pickActiveComposer()
-    const phrases = stateStore.get().phrases
-    const next: ActiveComposerSnapshot = !active ? EMPTY_COMPOSER : (() => {
+    let next = EMPTY_COMPOSER
+    if (active) {
       const editable = isEditableDraft(active.inputState)
       const detectText = editable ? projectDetectText(active.editorElement, active.inputState) : null
-      const applied = detectText !== null ? appliedPhraseIds(detectText, phrases) : []
-      return {
+      next = {
         sessionId: active.sessionId,
         hasDraft: active.inputState.draft.trim().length > 0,
         draft: active.inputState.draft,
@@ -136,40 +135,25 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
         lastEditAt: active.lastEditAt,
         editable,
         menuOpen: active.menuOpen,
-        appliedIds: applied,
+        appliedIds: detectText !== null ? appliedPhraseIds(detectText, stateStore.get().phrases) : [],
         cardElement: active.cardElement,
       }
-    })()
-
-    const prev = composerStore.get()
-    if (
-      prev.sessionId === next.sessionId
-      && prev.hasDraft === next.hasDraft
-      && prev.draft === next.draft
-      && prev.draftRev === next.draftRev
-      && prev.lastEditAt === next.lastEditAt
-      && prev.editable === next.editable
-      && prev.menuOpen === next.menuOpen
-      && prev.cardElement === next.cardElement
-      && sameStringArray(prev.appliedIds, next.appliedIds)
-    ) {
-      return
     }
-    composerStore.set(next)
+    if (!sameComposer(composerStore.get(), next)) composerStore.set(next)
   }
 
   const recomputeState = () => {
     if (disposed) return
     const next = readState()
     const prev = stateStore.get()
-    const changed = prev.handoffEnabled !== next.handoffEnabled
-      || prev.writable !== next.writable
-      || prev.presenterCount !== next.presenterCount
-      || !samePhrases(prev.phrases, next.phrases)
-    if (changed) {
-      stateStore.set(next)
-      recomputeComposer()
-    }
+    if (
+      prev.handoffEnabled === next.handoffEnabled
+      && prev.writable === next.writable
+      && prev.presenterCount === next.presenterCount
+      && samePhrases(prev.phrases, next.phrases)
+    ) return
+    stateStore.set(next)
+    recomputeComposer()
   }
 
   const unsubscribeForm = form.subscribe(recomputeState)
@@ -181,48 +165,31 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
     const detectText = projectDetectText(target.editorElement, target.inputState)
     if (detectText === null) return 'noop'
 
-    const existing = findPhraseSpan(detectText, phrase.text)
-    const plan = existing ? planRemovePhrase(detectText, phrase.text) : planAppendPhrase(detectText, phrase.text)
+    const removePlan = planRemovePhrase(detectText, phrase.text)
+    const plan = removePlan ?? planAppendPhrase(detectText, phrase.text)
     if (!plan) return 'noop'
 
-    const outcome: PhraseToggleResult = existing ? 'removed' : 'added'
     const span = { start: plan.start, end: plan.end, draftRev: target.inputState.draftRev }
-    let applied = false
     try {
-      applied = target.inputActions.insertText(plan.replacement, span) === true
+      if (target.inputActions.insertText(plan.replacement, span) !== true) return 'noop'
     } catch {
-      applied = false
+      return 'noop'
     }
-    if (!applied && !existing && detectText.trim() === '' && target.inputState.occurrences.length === 0) {
-      try {
-        target.inputActions.setDraft(plan.replacement)
-        applied = true
-      } catch {
-        applied = false
-      }
-    }
-    if (!applied) return 'noop'
     try { target.focusComposer() } catch {}
-    return outcome
+    return removePlan ? 'removed' : 'added'
   }
 
   const openManager = (options?: OpenManagerOptions) => {
     if (disposed) return
-    dialogStore.set({
-      start: options?.start ?? 'list',
-      ...(options?.initialText !== undefined ? { initialText: options.initialText } : {}),
-    })
+    dialogStore.set({ start: options?.start ?? 'list', initialText: options?.initialText })
   }
 
   const closeManager = () => {
-    if (disposed) return
-    if (dialogStore.get() !== null) dialogStore.set(null)
+    if (!disposed && dialogStore.get() !== null) dialogStore.set(null)
   }
 
   const summonPresenter = (): boolean => {
-    if (disposed) return false
-    const state = stateStore.get()
-    if (!state.handoffEnabled || presenters.size === 0) return false
+    if (disposed || !stateStore.get().handoffEnabled) return false
     const latest = [...presenters.values()].at(-1)
     if (!latest) return false
     try {
@@ -245,8 +212,7 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
       presenters.set(token, presenter)
       recomputeState()
       return () => {
-        if (!presenters.delete(token)) return
-        recomputeState()
+        if (presenters.delete(token)) recomputeState()
       }
     },
   }
@@ -257,21 +223,20 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
     dialog: dialogStore.source,
     openManager,
     closeManager,
-    registerComposer(key, entry) {
-      if (disposed) return () => {}
-      composers.set(key, entry)
-      preferredComposerKey = key
-      recomputeComposer()
-      return () => {
-        if (!composers.delete(key)) return
-        if (preferredComposerKey === key) preferredComposerKey = null
-        recomputeComposer()
-      }
-    },
-    updateComposer(key, entry, promote = false) {
+    syncComposer(key, entry, promote = false) {
       if (disposed) return
       composers.set(key, entry)
       if (promote || preferredComposerKey === null) preferredComposerKey = key
+      recomputeComposer()
+    },
+    promoteComposer(key) {
+      if (disposed || !composers.has(key) || preferredComposerKey === key) return
+      preferredComposerKey = key
+      recomputeComposer()
+    },
+    removeComposer(key) {
+      if (!composers.delete(key)) return
+      if (preferredComposerKey === key) preferredComposerKey = null
       recomputeComposer()
     },
     summonPresenter,

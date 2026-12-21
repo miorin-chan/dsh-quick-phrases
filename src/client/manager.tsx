@@ -8,8 +8,8 @@ import {
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Translate } from './locale.js'
 import {
-  makePhraseId, MAX_LABEL_LEN, MAX_PHRASES, MAX_TEXT_LEN, normalizePhraseLabel, normalizePhraseText,
-  samePhraseText, sanitizePhrases, savePhrases, type NS, type QuickPhrasesForm, type SaveResult,
+  makePhraseId, MAX_LABEL_LEN, MAX_PHRASES, MAX_TEXT_LEN, normalizePhraseText,
+  sanitizePhrases, savePhrases, serializePhrase, type NS, type QuickPhrasesForm, type SaveResult,
 } from './phrases.js'
 import type { QuickPhraseItem, QuickPhraseRecord } from './protocol.js'
 import { rowOffset } from './reorder.js'
@@ -193,15 +193,14 @@ function ManagerModal({ t, form, request, onClose }: {
   const conflict = panel !== undefined && (panel.revision !== revision || error === 'conflict')
   const normalizedText = editing ? normalizePhraseText(panel.text) : ''
   const isDuplicate = editing && normalizedText.length > 0
-    && phrases.some((item, index) => index !== panel.index && samePhraseText(item.text, normalizedText))
+    && phrases.some((item, index) => index !== panel.index && item.text === normalizedText)
   const atLimit = editing && panel.index === undefined && phrases.length >= MAX_PHRASES
 
   const validation = !writable ? t('readOnly')
     : conflict ? t('conflict')
       : atLimit ? t('limitReached', { max: MAX_PHRASES })
         : editing && isDuplicate ? t('duplicate')
-          : editing && normalizedText.length === 0 ? undefined
-            : undefined
+          : undefined
   const canSubmit = !locked && !conflict && !atLimit && (deleting || (editing && normalizedText.length > 0 && !isDuplicate))
   const problem = busy ? undefined : validation ?? (error ? t(error) : undefined)
 
@@ -226,8 +225,6 @@ function ManagerModal({ t, form, request, onClose }: {
     let result: SaveResult
     try {
       result = await savePhrases(form, next, expected)
-    } catch {
-      result = 'saveFailed'
     } finally {
       submitting.current = false
       setBusy(false)
@@ -249,23 +246,15 @@ function ManagerModal({ t, form, request, onClose }: {
       void commit(next, panel.revision, neighbor >= 0 ? { index: neighbor, action: 'edit' } : 'add')
       return
     }
-    const label = normalizePhraseLabel(panel.label)
-    const text = normalizePhraseText(panel.text).slice(0, MAX_TEXT_LEN)
-    if (!text) {
-      setError('invalid')
-      return
-    }
     if (panel.index === undefined) {
-      const added: QuickPhraseRecord = { id: makePhraseId(phrases), ...(label ? { label } : {}), text }
+      const added = serializePhrase({ id: makePhraseId(phrases), label: panel.label, text: panel.text })
       void commit([...phrases, added], panel.revision, { index: phrases.length, action: 'edit' })
       return
     }
     const current = phrases[panel.index]
     if (!current) return setError('conflict')
-    const next = phrases.map((item, idx) =>
-      idx === panel.index ? { id: current.id, ...(label ? { label } : {}), text } : item,
-    )
-    void commit(next, panel.revision, { index: panel.index, action: 'edit' })
+    const updated = serializePhrase({ id: current.id, label: panel.label, text: panel.text })
+    void commit(phrases.map((item, idx) => (idx === panel.index ? updated : item)), panel.revision, { index: panel.index, action: 'edit' })
   }
 
   async function move(from: number, to: number, expected: number) {
