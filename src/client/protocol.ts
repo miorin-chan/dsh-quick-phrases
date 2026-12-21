@@ -47,6 +47,8 @@ export interface ActiveComposerSnapshot {
 export interface QuickPhrasesPresenter {
   readonly id: string
   onSummon(): boolean | void
+  /** Put away whatever the corner called up; returns false when nothing of the kind is out. */
+  onDismiss?(): boolean
 }
 
 export type PhraseApplyResult = 'added' | 'noop'

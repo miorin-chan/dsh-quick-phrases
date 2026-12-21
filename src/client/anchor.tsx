@@ -12,6 +12,9 @@ import { ANCHOR_STYLES } from './styles.js'
 
 let nextComposerKey = 1
 const POP_MS = 230
+const RETRACT_MS = 240
+/** Reaching the corner already blooms the bubbles, so a click landing right behind the pointer must not undo it. */
+const HOVER_CLICK_GRACE_MS = 350
 const NO_ROOM: CornerRoom = { cornerRadius: 0, right: 0 }
 
 export type ComposerAnchorProps = PropsRuntime<'conversation.input.overlay'> & PropsLocale<typeof NS> & {
@@ -22,7 +25,8 @@ export type ComposerAnchorProps = PropsRuntime<'conversation.input.overlay'> & P
 export function ComposerAnchor({ sessionId, useInput, inputActions, t, controller, focusComposer }: ComposerAnchorProps) {
   const inputState = useInput(state => state)
   const state = useSyncExternalStore(controller.service.state.subscribe, controller.service.state.getSnapshot)
-  const [armed, setArmed] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
   const [room, setRoom] = useState(NO_ROOM)
   const [menuOpen, setMenuOpen] = useState(false)
   const [popping, setPopping] = useState<ReadonlySet<string>>(() => new Set())
@@ -30,26 +34,36 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const cardRef = useRef<HTMLElement | null>(null)
   const editorRef = useRef<HTMLElement | null>(null)
   const popTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const hoverOpenedAtRef = useRef(-Infinity)
   const composerKeyRef = useRef(0)
   if (composerKeyRef.current === 0) composerKeyRef.current = nextComposerKey++
   const composerKey = composerKeyRef.current
 
-  const hasDraft = inputState.draft.trim().length > 0
+  const inFlight = inputState.phase === 'sending' || inputState.phase === 'submitting'
   const hasPhrases = state.phrases.length > 0
   const delegated = state.handoffEnabled && state.presenterCount > 0
 
-  // Clear standalone bubbles on session switch or when a non-empty draft is sent/cleared.
-  const prevStateRef = useRef({ sessionId, hasDraft })
-  useEffect(() => {
-    const prev = prevStateRef.current
-    const reset = prev.sessionId !== sessionId || (prev.hasDraft && !hasDraft)
-    prevStateRef.current = { sessionId, hasDraft }
-    if (reset) setArmed(false)
-  }, [sessionId, hasDraft])
+  // The host empties the draft only as it accepts a send, so a draft the user deletes by hand never closes the bubbles.
+  const [seen, setSeen] = useState({ sessionId, inFlight })
+  if (seen.sessionId !== sessionId || seen.inFlight !== inFlight) {
+    setSeen({ sessionId, inFlight })
+    const sent = seen.inFlight && !inFlight && inputState.draft.trim() === '' && inputState.attachmentIds.length === 0
+    if (seen.sessionId !== sessionId || sent) setOpen(false)
+  }
 
   useEffect(() => {
-    if (delegated || !hasPhrases) setArmed(false)
+    if (delegated || !hasPhrases) setOpen(false)
   }, [delegated, hasPhrases])
+
+  // Bubbles step aside during a send or an open trigger menu, and stay mounted long enough to glide back into the corner.
+  const spraying = open && !menuOpen && !inFlight
+  const retracting = mounted && !spraying
+  if (spraying && !mounted) setMounted(true)
+  useEffect(() => {
+    if (!retracting) return
+    const timer = setTimeout(() => setMounted(false), RETRACT_MS)
+    return () => clearTimeout(timer)
+  }, [retracting])
 
   useEffect(() => () => {
     for (const timer of popTimersRef.current.values()) clearTimeout(timer)
@@ -67,7 +81,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     syncMenu()
 
     const observer = overlay && typeof MutationObserver !== 'undefined' ? new MutationObserver(syncMenu) : null
-    observer?.observe(overlay!, { childList: true, subtree: false })
+    observer?.observe(overlay!, { childList: true, subtree: true })
 
     const promote = () => controller.promoteComposer(composerKey)
     card?.addEventListener('focusin', promote)
@@ -99,7 +113,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   // The corner measures before blooming; keep following panel and window resizes while the bubbles stay out.
   useEffect(() => {
     const card = cardRef.current
-    if (!armed || !card) return
+    if (!mounted || !card) return
     const measure = () => setRoom((prev) => {
       const next = measureCornerRoom(card)
       return prev.right === next.right && prev.cornerRadius === next.cornerRadius ? prev : next
@@ -111,27 +125,47 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       observer?.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [armed])
+  }, [mounted])
 
   const editable = isEditableDraft(inputState)
   const topPhrases = useMemo(() => state.phrases.slice(0, MAX_CORNER_BUBBLES), [state.phrases])
-  const applied = useMemo(() => {
-    if (!editable || topPhrases.length === 0) return new Set<string>()
+  const detected = useMemo(() => {
     const detect = projectDetectText(editorRef.current, inputState)
-    return detect === null ? new Set<string>() : new Set(appliedPhraseIds(detect, topPhrases))
-  }, [editable, topPhrases, inputState])
+    return detect === null ? null : new Set(appliedPhraseIds(detect, topPhrases))
+  }, [topPhrases, inputState])
+  // Keep the last known set while the draft is unreadable (IME, sending) or the bubbles retract, so none reappears.
+  const heldRef = useRef<ReadonlySet<string>>(new Set())
+  const current = retracting ? null : detected
+  useEffect(() => {
+    if (current) heldRef.current = current
+  }, [current])
+  const applied = current ?? heldRef.current
 
   if (!hasPhrases) {
     return <div ref={hostRef} className="dqp-anchor-host" data-dsh-quick-phrases="" data-empty="true" />
   }
 
-  const triggerCorner = () => {
+  const openCorner = () => {
     if (delegated && controller.summonPresenter()) {
-      setArmed(false)
+      setOpen(false)
       return
     }
     if (cardRef.current) setRoom(measureCornerRoom(cardRef.current))
-    setArmed(true)
+    setOpen(true)
+  }
+
+  const enterCorner = () => {
+    if (!open) hoverOpenedAtRef.current = performance.now()
+    openCorner()
+  }
+
+  const toggleCorner = () => {
+    if (open) {
+      if (performance.now() - hoverOpenedAtRef.current >= HOVER_CLICK_GRACE_MS) setOpen(false)
+      return
+    }
+    if (delegated && controller.dismissPresenter()) return
+    openCorner()
   }
 
   const onBubbleClick = (phraseId: string) => {
@@ -152,7 +186,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     }, POP_MS))
   }
 
-  const visibleBubbles = armed && !menuOpen
+  const visibleBubbles = mounted
     ? topPhrases.filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
     : []
   const spray = cornerSpray(visibleBubbles.length, room)
@@ -178,6 +212,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
           role="group"
           aria-label={t('heading')}
           data-dsh-quick-phrases-bubbles=""
+          data-retracting={retracting || undefined}
           onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
         >
           {visibleBubbles.map((phrase, index) => {
@@ -225,12 +260,13 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         type="button"
         className="dqp-corner"
         data-dsh-quick-phrases-corner=""
-        data-armed={armed ? 'true' : undefined}
+        data-armed={open ? 'true' : undefined}
         aria-label={cornerLabel}
-        title={t('cornerManageHint')}
+        aria-expanded={delegated && !open ? undefined : open}
+        title={t('cornerActionsHint')}
         onMouseDown={e => e.preventDefault()}
-        onPointerEnter={triggerCorner}
-        onClick={triggerCorner}
+        onPointerEnter={enterCorner}
+        onClick={toggleCorner}
         onContextMenu={event => {
           event.preventDefault()
           controller.openManager({ start: 'list' })

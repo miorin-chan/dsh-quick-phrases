@@ -34,6 +34,7 @@ export interface QuickPhrasesController {
   promoteComposer(key: number): void
   removeComposer(key: number): void
   summonPresenter(): boolean
+  dismissPresenter(): boolean
   applyPhraseForComposer(key: number, phraseId: string): PhraseApplyResult
   dispose(): void
 }
@@ -181,12 +182,12 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
     if (!disposed && dialogStore.get() !== null) dialogStore.set(null)
   }
 
-  const summonPresenter = (): boolean => {
+  const askPresenter = (ask: (presenter: QuickPhrasesPresenter) => boolean): boolean => {
     if (disposed || !stateStore.get().handoffEnabled) return false
     const latest = [...presenters.values()].at(-1)
     if (!latest) return false
     try {
-      return latest.onSummon() !== false
+      return ask(latest)
     } catch {
       return false
     }
@@ -231,7 +232,8 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
       if (preferredComposerKey === key) preferredComposerKey = null
       recomputeComposer()
     },
-    summonPresenter,
+    summonPresenter: () => askPresenter(presenter => presenter.onSummon() !== false),
+    dismissPresenter: () => askPresenter(presenter => presenter.onDismiss?.() === true),
     applyPhraseForComposer(key, phraseId) {
       const target = composers.get(key) ?? pickActiveComposer()
       if (composers.has(key)) preferredComposerKey = key

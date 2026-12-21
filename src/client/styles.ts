@@ -13,8 +13,9 @@ export const ANCHOR_STYLES = `
   --dqp-border: var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.14));
   --dqp-surface: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #ffffff));
 }
-.dqp-anchor-host[data-hidden="true"],
 .dqp-anchor-host[data-empty="true"] { display: none; }
+.dqp-anchor-host[data-hidden="true"] { opacity: 0; visibility: hidden; transition: opacity 200ms ease, visibility 0s 240ms; }
+.dqp-anchor-host[data-hidden="true"] .dqp-corner { pointer-events: none; }
 
 /* Tight interactive upper-right corner arc hugging the composer's border-radius */
 .dqp-corner {
@@ -89,6 +90,10 @@ body[data-ds-dark-theme] .dqp-corner::after {
 @starting-style {
   .dqp-bubble-slot { opacity: 0; transform: ${sprayTransform(0.42, 0.3)}; }
 }
+.dqp-bubble-spray[data-retracting="true"] .dqp-bubble-slot {
+  pointer-events: none; opacity: 0; transform: ${sprayTransform(0.42, 0.3)};
+  transition: transform 240ms cubic-bezier(0.5, 0, 0.8, 0.5), opacity 220ms ease-in;
+}
 .dqp-bubble {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: var(--dqp-bubble); height: var(--dqp-bubble); padding: 0; border-radius: 50%; corner-shape: round; cursor: pointer;
@@ -100,7 +105,7 @@ body[data-ds-dark-theme] .dqp-corner::after {
   color: color-mix(in srgb, var(--dsw-alias-label-primary, #111827) 82%, var(--dqp-brand) 18%);
   box-shadow: 0 5px 15px rgba(15, 23, 42, 0.11), 0 1px 3px rgba(15, 23, 42, 0.07), inset 0 1px 1px rgba(255, 255, 255, 0.75);
   animation: dqp-bubble-bob var(--dqp-bob-dur, 3.4s) ease-in-out var(--dqp-bob-delay, 0s) infinite;
-  transition: transform 180ms cubic-bezier(0.22, 1.24, 0.36, 1), border-color 160ms ease, color 160ms ease, box-shadow 180ms ease;
+  transition: transform 180ms cubic-bezier(0.22, 1.24, 0.36, 1), border-color 160ms ease, color 160ms ease, box-shadow 180ms ease, opacity 160ms ease;
 }
 body[data-ds-dark-theme] .dqp-bubble {
   background: radial-gradient(circle at 30% 24%,
@@ -113,7 +118,7 @@ body[data-ds-dark-theme] .dqp-bubble {
   content: ""; position: absolute; inset: -3px; border-radius: 50%; corner-shape: round; pointer-events: none;
   border: 1.5px solid var(--dqp-sky); opacity: 0; transform: scale(0.82);
 }
-.dqp-bubble:disabled:not([data-popping="true"]) { opacity: 0.42; cursor: default; }
+.dqp-bubble-spray:not([data-retracting="true"]) .dqp-bubble:disabled:not([data-popping="true"]) { opacity: 0.42; cursor: default; }
 @media (hover: hover) {
   .dqp-bubble:not(:disabled):hover {
     animation-play-state: paused;
@@ -158,6 +163,7 @@ body[data-ds-dark-theme] .dqp-bubble {
 @media (prefers-reduced-motion: reduce) {
   .dqp-corner::before, .dqp-corner::after, .dqp-bubble { animation: none !important; transition-duration: 120ms; }
   .dqp-bubble-slot { transition: opacity 120ms ease; }
+  .dqp-bubble-spray[data-retracting="true"] .dqp-bubble-slot { transform: ${sprayTransform(1, 1)}; transition: opacity 120ms ease; }
   .dqp-bubble[data-popping="true"] { opacity: 0; transition: opacity 120ms ease; }
   .dqp-bubble[data-popping="true"]::after { animation: none !important; }
 }

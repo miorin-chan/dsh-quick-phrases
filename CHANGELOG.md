@@ -5,6 +5,12 @@
 - Sprayed the standalone corner bubbles diagonally out of the composer's rounded corner instead of a flat row,
   falling back to an arc above the composer when the right side has no room.
 - Slimmed the glowing corner rim and kept its halo closer to the arc.
+- Left-clicking the glowing corner now tucks the bubbles away or calls them back,
+  and sends a handed-off whale under through the presenter's new optional `onDismiss()`.
+- Deleting the whole draft by hand no longer closes the bubbles; only a send the host accepted does.
+- Bubbles glide back into the corner instead of vanishing, and used phrases no longer flash back
+  while a message is being sent or an input method is composing.
+- Fixed the corner glow and bubbles staying on top of DSH's `/` and `@` menus.
 
 ## 0.1.0
 

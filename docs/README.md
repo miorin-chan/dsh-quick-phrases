@@ -16,9 +16,13 @@
   新增附言时自动挑选未使用的图标；路径数组直接随 `quickPhrases` v1 协议暴露，供伴生呈现插件零拷贝复用。
 - **Client 插槽**：
   - `conversation.input.overlay`：
-    列表非空时贴合 `--dsw-radius-panel` 渲染右上圆角微光与 `24×24px` 极小圆角热区（右键直达管理弹窗，
-    打开 `/` 或 `@` 补全菜单时自动隐藏）；
-    独立模式下移入即弹出前 1–4 枚灵动圆形图标气泡并保留至发送（草稿清空）或切换会话。
+    列表非空时贴合 `--dsw-radius-panel` 渲染右上圆角微光与 `24×24px` 极小圆角热区（左键收起或再唤出，
+    右键直达管理弹窗，打开 `/` 或 `@` 补全菜单时自动隐藏）；
+    独立模式下移入即弹出前 1–4 枚灵动圆形图标气泡并保留至左键收起、发送或切换会话。
+    发送以输入框 `phase` 判定：离开 `sending` / `submitting` 时草稿与附件均已清空才算宿主已接受，
+    手动删空草稿始终停在 `plain`，不会触发收起。
+    收起时气泡先带 `data-retracting` 滑回弧心再卸载；期间与草稿不可读时（输入法组字、
+    发送中）沿用上一次的已生效集合，已点破的气泡不会闪回。
     气泡角度由纯函数 `cornerSpray()`（`corner-spray.ts`）按数量与右侧空位计算；
     空位取输入卡片右缘到视口或最近裁切祖先的距离，弹出前测量一次，气泡浮留期间随面板与窗口尺寸更新。
   - `shell.overlay`：挂载共享的 DSH 原生 `Modal` 管理弹窗，支持选图标、增删改、拖拽与方向键排序，
@@ -31,7 +35,8 @@
   已破泡状态直接由草稿 `appliedIds` 派生，按 `⌘Z` 撤销后对应圆泡零额外状态自然复原。
 - **弱耦合服务协议（`quickPhrases` v1）**：
   通过 `ctx.provide('quickPhrases', service)` 暴露只读配置快照（含 `iconPaths`）、当前活跃输入框快照、`applyPhrase`、
-  `openManager` 与 `registerPresenter`（`onSummon()` 可返回 `false` 指示当前无法承接，由发光圆角临时回落独立气泡）。
+  `openManager` 与 `registerPresenter`（`onSummon()` 可返回 `false` 指示当前无法承接，由发光圆角临时回落独立气泡；
+  可选的 `onDismiss()` 收起角落唤出的内容，返回 `false` 表示没有可收起的，左键随即改为唤出）。
   外部伴生插件（如 `@miorin/dsh-whale-post`）通过 `ctx.inject(['quickPhrases'], ...)` 弱连接即可承接呈现，
   卸载后自动回落为独立圆形气泡。
 

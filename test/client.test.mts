@@ -420,10 +420,20 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles do not auto-open before grazing corner')
 
     // Graze corner (standalone): 4 circular icon bubbles bloom and stay until send
-    await act(async () => {
-      corner.dispatchEvent(new dom.window.MouseEvent('pointerenter', { bubbles: false }))
-      corner.click()
+    const enterCorner = () => act(async () => {
+      corner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
     })
+    const leaveCorner = () => act(async () => {
+      corner.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, relatedTarget: dom.window.document.body }))
+    })
+    const clickCorner = () => act(async () => { corner.click() })
+    const settle = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+    const bubbleGroup = () => anchorMount.querySelector<HTMLElement>('[data-dsh-quick-phrases-bubbles]')
+    const bubbleIds = () => [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id'))
+    await enterCorner()
+    await clickCorner()
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'a click right behind the pointer keeps the fresh bloom')
+    assert.equal(corner.getAttribute('aria-expanded'), 'true')
     const initialBubbles = [...anchorMount.querySelectorAll<HTMLButtonElement>('[data-phrase-id]')]
     assert.equal(initialBubbles.length, 4)
     assert.deepEqual(initialBubbles.map(b => b.getAttribute('data-phrase-id')), ['p1', 'p2', 'p3', 'p4'])
@@ -455,9 +465,42 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
       'undoing appended phrase restores its bubble cleanly',
     )
 
-    // Send (draft clears to empty) -> remaining standalone bubbles dissolve away
+    // Deleting the whole draft by hand keeps the bubbles out
     await act(async () => { input.setState({ draft: '' }) })
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles clear on send')
+    await settle(260)
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'an emptied draft is not a send')
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
+
+    // Left click glides the bubbles back into the corner before unmounting them, and the next one calls them out again
+    await clickCorner()
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'bubbles stay mounted while gliding back')
+    assert.equal(corner.getAttribute('aria-expanded'), 'false')
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+    await clickCorner()
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
+    await clickCorner()
+    await clickCorner()
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'reopening mid-retraction turns the bubbles around')
+    await settle(280)
+    assert.ok(bubbleGroup(), 'the interrupted retraction never unmounts them')
+
+    // A refused send brings the bubbles back; an accepted one retracts them without resurrecting used phrases
+    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
+    await settle(260)
+    assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'])
+    await act(async () => { input.setState({ phase: 'sending' }) })
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
+    assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'], 'used phrases stay gone while sending')
+    await act(async () => { input.setState({ phase: 'plain' }) })
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'a refused send keeps the draft and its bubbles')
+    assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'])
+    await act(async () => { input.setState({ phase: 'sending' }) })
+    await act(async () => { input.setState({ phase: 'plain', draft: '' }) })
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
+    assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'], 'the emptied draft does not resurrect used phrases mid-retraction')
+    await settle(280)
+    assert.equal(bubbleGroup(), null, 'bubbles clear on send')
 
     // Right-click glowing corner opens Manager modal directly
     const modalMount = dom.window.document.createElement('div')
@@ -539,31 +582,51 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     // Companion presenter handoff: grazing corner summons presenter instead of blooming standalone bubbles
     let summoned = 0
     let acceptSummon = true
+    let dismissed = 0
+    let presenting = false
     let unregisterPresenter = () => {}
     await act(async () => {
       unregisterPresenter = service.registerPresenter({
         id: 'whale-post',
         onSummon() {
           summoned += 1
+          presenting = acceptSummon
           return acceptSummon
+        },
+        onDismiss() {
+          if (!presenting) return false
+          dismissed += 1
+          presenting = false
+          return true
         },
       })
     })
-    await act(async () => { corner.click() })
+    await leaveCorner()
+    await enterCorner()
     assert.equal(summoned, 1)
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null)
+    assert.equal(bubbleGroup(), null)
+
+    // Left click puts the presenter away; with nothing out it summons again
+    await clickCorner()
+    assert.deepEqual([summoned, dismissed], [1, 1])
+    await clickCorner()
+    assert.deepEqual([summoned, dismissed], [2, 1])
+    await clickCorner()
+    assert.deepEqual([summoned, dismissed], [2, 2])
 
     // When presenter declines (returns false, e.g. pond locked by active dialog), corner falls back to standalone bubbles
     acceptSummon = false
-    await act(async () => { corner.click() })
-    assert.equal(summoned, 2)
+    await clickCorner()
+    assert.equal(summoned, 3)
     assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), 'declined handoff falls back to standalone corner bubbles')
 
     // Once presenter accepts again, grazing corner dismisses the fallback bubbles
     acceptSummon = true
-    await act(async () => { corner.click() })
-    assert.equal(summoned, 3)
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null)
+    await leaveCorner()
+    await enterCorner()
+    assert.equal(summoned, 4)
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
 
     // Presenter applies phrase via v1 service
     await act(async () => { input.setState({ draft: '先排查并发问题' }) })
@@ -576,7 +639,10 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     // Trigger menu opens -> hides corner glow cleanly
     const triggerMenu = dom.window.document.createElement('div')
     triggerMenu.setAttribute('data-trigger-menu', '')
-    await act(async () => { overlay.appendChild(triggerMenu) })
+    // DSH mounts the menu inside its own slot wrapper, not directly under the overlay
+    const menuSlot = dom.window.document.createElement('div')
+    await act(async () => { overlay.appendChild(menuSlot) })
+    await act(async () => { menuSlot.appendChild(triggerMenu) })
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-hidden'), 'true')
     await act(async () => { triggerMenu.remove() })
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-hidden'), null)
@@ -594,8 +660,8 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     assert.equal(service.state.getSnapshot().handoffEnabled, false)
 
     // With handoff disabled, grazing corner blooms standalone bubbles again
-    await act(async () => { corner.click() })
-    assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'))
+    await clickCorner()
+    assert.ok(bubbleGroup())
 
     await act(async () => { unregisterPresenter() })
     assert.equal(service.state.getSnapshot().presenterCount, 0)
