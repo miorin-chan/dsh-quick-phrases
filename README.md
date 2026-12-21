@@ -15,7 +15,6 @@ and hovering any normal whale on screen breathes out your circular icon bubbles.
 
 ## Requirements
 
-- DeepSeek Harness `0.3.0-rc.4` or newer (`<0.3.1-0`).
 - Optional companion: `@miorin/dsh-whale-post` for the persistent on-duty shore whale presentation.
 
 ## Usage
