@@ -55,7 +55,8 @@ const stubPrimitives = {
       type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, disabled,
       onClick: () => { if (!disabled) onChange(!checked) },
     }),
-  Tooltip: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
+  Tooltip: ({ label, disabled, children }: { label: string; disabled?: boolean; children: React.ReactElement<Record<string, unknown>> }) =>
+    React.cloneElement(children, { 'data-tooltip': disabled ? undefined : label }),
 }
 
 const client = registration.factory(id => {
@@ -99,9 +100,11 @@ function makeFakeForm(initial: QuickPhrasesConfig = { phrases: [], handoffToWhal
   } as ConfigFormSnapshot<QuickPhrasesConfig>
   const listeners = new Set<() => void>()
   const emit = () => { for (const l of [...listeners]) l() }
+  // DSH's form is a class instance, so detached methods must fail here as they do there
   const form = {
-    getSnapshot: () => snap,
-    subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
+    listeners,
+    getSnapshot() { void this.listeners; return snap },
+    subscribe(l: () => void) { this.listeners.add(l); return () => { listeners.delete(l) } },
     async mutate(ops: readonly { op: string; path: readonly string[]; value?: unknown }[], revision: number) {
       if (!snap.writable || snap.status !== 'ready' || snap.revision !== revision) return false
       if (opts.failMutate) return false
@@ -324,11 +327,11 @@ test('corner spray fans out to the right, and runs back along the top edge when 
   assert.deepEqual([-58, 9, 28, 62, 108].map(outwardSide), ['left', 'top', 'top', 'right', 'right'])
 })
 
-test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
+test('Client apply handles the empty-list entry, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
   const { dom, cleanup } = setupDom()
   const { createRoot } = await import('react-dom/client')
   try {
-    // Start empty: zero glow, zero hitbox on composer
+    // Start empty: the corner glows as an entry to the settings
     const form = makeFakeForm({ phrases: [], handoffToWhalePost: true })
 
     const slots = new Map<string, { opts: Record<string, unknown>; render: (props: Record<string, unknown>) => React.ReactElement | null }>()
@@ -400,9 +403,35 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
       }))
     })
 
-    // 0 phrases -> no glowing corner at all
+    const modalMount = dom.window.document.createElement('div')
+    dom.window.document.body.appendChild(modalMount)
+    const modalRoot = createRoot(modalMount)
+    const modalEntry = slots.get('shell.overlay')!
+    await act(async () => { modalRoot.render(modalEntry.render({ t })) })
+
+    // 0 phrases -> the corner stays as an entry whose tooltip says how to open the settings
+    const host = () => anchorMount.querySelector('[data-dsh-quick-phrases]')!
+    assert.equal(host().getAttribute('data-empty'), 'true')
+    const emptyCorner = anchorMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+    assert.equal(emptyCorner.getAttribute('data-tooltip'), '还没有常用附言 · 右键打开设置')
+    assert.equal(emptyCorner.getAttribute('aria-label'), '还没有常用附言 · 右键打开设置')
+    assert.equal(emptyCorner.hasAttribute('title'), false, 'one tooltip, not two')
+    await act(async () => { emptyCorner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'an empty list blooms nothing')
+    assert.equal(modalMount.querySelector('[role="dialog"]'), null, 'hovering opens nothing')
+    const contextMenu = () => new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    for (const event of [contextMenu(), new dom.window.MouseEvent('click', { bubbles: true })]) {
+      await act(async () => { emptyCorner.dispatchEvent(event) })
+      assert.ok(modalMount.querySelector('[role="dialog"]'), `${event.type} on the empty corner opens the manager`)
+      await act(async () => { modalMount.querySelector<HTMLButtonElement>('[data-modal-close]')!.click() })
+      assert.equal(modalMount.querySelector('[role="dialog"]'), null)
+    }
+
+    // A list that has not arrived is not an empty one
+    await act(async () => { form.setSnapshot({ status: 'loading' }) })
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-corner]'), null)
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-empty'), 'true')
+    await act(async () => { form.setSnapshot({ status: 'ready' }) })
+    assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-corner]'))
 
     // Populate 5 phrases -> corner appears, and only top 4 bloom as circular bubbles
     await act(async () => {
@@ -416,7 +445,9 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     })
 
     const corner = anchorMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
-    assert.ok(corner, 'glowing corner mounts once phrases exist')
+    assert.ok(corner)
+    assert.equal(corner.hasAttribute('data-tooltip'), false, 'the extra tooltip belongs to the empty list only')
+    assert.ok(corner.title)
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles do not auto-open before grazing corner')
 
     // Graze corner (standalone): 4 circular icon bubbles bloom and stay until send
@@ -503,14 +534,7 @@ test('Client apply handles zero-phrase silence, glowing corner 1–4 circular bu
     assert.equal(bubbleGroup(), null, 'bubbles clear on send')
 
     // Right-click glowing corner opens Manager modal directly
-    const modalMount = dom.window.document.createElement('div')
-    dom.window.document.body.appendChild(modalMount)
-    const modalRoot = createRoot(modalMount)
-    const modalEntry = slots.get('shell.overlay')!
-    await act(async () => { modalRoot.render(modalEntry.render({ t })) })
-    await act(async () => {
-      corner.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    })
+    await act(async () => { corner.dispatchEvent(contextMenu()) })
     const dialog = modalMount.querySelector('[role="dialog"]')
     assert.ok(dialog, 'right-clicking glowing corner opens manager modal')
     assert.ok(dialog.querySelector('.dqp-top-note'), 'shows top-4 hint when >4 phrases exist')

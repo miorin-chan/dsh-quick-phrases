@@ -10,6 +10,7 @@
 - Deleting the whole draft by hand no longer closes the bubbles; only a send the host accepted does.
 - Bubbles glide back into the corner instead of vanishing, and used phrases no longer flash back
   while a message is being sent or an input method is composing.
+- Kept the corner glow while no phrase is saved, with a tooltip that says right-click opens the settings.
 - Fixed the corner glow and bubbles staying on top of DSH's `/` and `@` menus.
 
 ## 0.1.0

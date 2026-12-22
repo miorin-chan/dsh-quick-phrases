@@ -13,7 +13,6 @@ export const ANCHOR_STYLES = `
   --dqp-border: var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.14));
   --dqp-surface: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #ffffff));
 }
-.dqp-anchor-host[data-empty="true"] { display: none; }
 .dqp-anchor-host[data-hidden="true"] { opacity: 0; visibility: hidden; transition: opacity 200ms ease, visibility 0s 240ms; }
 .dqp-anchor-host[data-hidden="true"] .dqp-corner { pointer-events: none; }
 

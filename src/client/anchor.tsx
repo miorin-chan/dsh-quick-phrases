@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { clippingAncestors, cornerSpray, measureCornerRoom, outwardSide, sprayPoint, type CornerRoom } from './corner-spray.js'
+import { useQuickPhrasesForm } from './manager.js'
 import type { NS } from './phrases.js'
 import { appliedPhraseIds, isEditableDraft, projectDetectText } from './phrases.js'
 import { MAX_CORNER_BUBBLES } from './protocol.js'
@@ -40,6 +41,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const composerKey = composerKeyRef.current
 
   const inFlight = inputState.phase === 'sending' || inputState.phase === 'submitting'
+  const { ready } = useQuickPhrasesForm(controller.form)
   const hasPhrases = state.phrases.length > 0
   const delegated = state.handoffEnabled && state.presenterCount > 0
 
@@ -141,8 +143,41 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   }, [current])
   const applied = current ?? heldRef.current
 
+  // Until the saved list arrives, nobody knows whether it is empty.
+  if (!hasPhrases && !ready) {
+    return <div ref={hostRef} className="dqp-anchor-host" data-dsh-quick-phrases="" />
+  }
+
+  const openManager = () => controller.openManager({ start: 'list' })
+
   if (!hasPhrases) {
-    return <div ref={hostRef} className="dqp-anchor-host" data-dsh-quick-phrases="" data-empty="true" />
+    // Nothing can bloom yet, so a click opens the settings too; that also covers keyboards and touch.
+    return (
+      <div
+        ref={hostRef}
+        className="dqp-anchor-host"
+        data-dsh-quick-phrases=""
+        data-empty="true"
+        data-hidden={menuOpen || undefined}
+      >
+        <style>{ANCHOR_STYLES}</style>
+        <Tooltip label={t('cornerEmptyHint')} side="top" align="end" delayMs={140} disabled={menuOpen} portal>
+          <button
+            type="button"
+            className="dqp-corner"
+            data-dsh-quick-phrases-corner=""
+            aria-label={t('cornerEmptyHint')}
+            aria-haspopup="dialog"
+            onMouseDown={e => e.preventDefault()}
+            onClick={openManager}
+            onContextMenu={event => {
+              event.preventDefault()
+              openManager()
+            }}
+          />
+        </Tooltip>
+      </div>
+    )
   }
 
   const openCorner = () => {
@@ -269,7 +304,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         onClick={toggleCorner}
         onContextMenu={event => {
           event.preventDefault()
-          controller.openManager({ start: 'list' })
+          openManager()
         }}
       />
     </div>

@@ -3,8 +3,8 @@
 [中文 README](README.zh.md) · [Design](DESIGN.md) · [Implementation & protocol](docs/README.md) ·
 [Changelog](CHANGELOG.md)
 
-**Quick phrases** illuminates the upper-right rounded corner of the composer
-with a soft rim glow whenever you have saved phrases (and stays completely bare when your list is empty).
+**Quick phrases** illuminates the upper-right rounded corner of the composer with a soft rim glow.
+While your list is empty, hovering it shows how to open the settings.
 Glide into that tiny corner arc to bloom 1–4 buoyant circular icon bubbles; click one to pop it into the end
 of your draft while the remaining bubbles stay floating until you send or left-click the corner to tuck them away.
 
@@ -19,13 +19,13 @@ and hovering any normal whale on screen breathes out your circular icon bubbles.
 
 ## Usage
 
-1. Open **Plugins → Quick phrases** to add your first reusable phrases (for example, a reminder to review
-   and keep the implementation concise) and bind each to an icon from the built-in dev-context icon set;
-   when the phrase box is empty, press `Tab` to fill the selected icon's recommended phrase and short label directly.
+1. Right-click the glowing corner, or open **Plugins → Quick phrases**, to add your first reusable phrases
+   (for example, a reminder to review and keep the implementation concise) and bind each
+   to an icon from the built-in dev-context icon set; when the phrase box is empty,
+   press `Tab` to fill the selected icon's recommended phrase and short label directly.
 2. You can store many phrases and drag handles or press arrow keys to reorder them;
    the first 4 appear as circular icon bubbles at the composer corner.
-3. Once at least one phrase is saved, the composer's upper-right rounded rim glows softly.
-   Left-click that glowing corner to tuck the bubbles away or call them back;
+3. Left-click the glowing upper-right corner of the composer to tuck the bubbles away or call them back;
    right-click it to reopen the manager modal.
 4. Hover the glowing corner to bloom 1–4 circular bubbles (hover any bubble for its full text preview), then click
    to pop it onto the end of your draft while keeping `@` references, quotes, focus, and single-step `⌘Z` undo intact.
@@ -36,5 +36,5 @@ and hovering any normal whale on screen breathes out your circular icon bubbles.
 
 - Phrases are saved globally across sessions and workspaces through DSH's native settings form;
   in read-only profiles, existing phrases can still be applied to drafts while editing is disabled.
-- Zero phrases means zero corner glow or hit target; add the first phrase from the plugin detail page.
+- With no phrases saved, the corner blooms no bubbles; clicking it opens the settings to add the first one.
 - Phrases are always inserted visibly into the draft and never auto-sent.
