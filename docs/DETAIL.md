@@ -1,1 +1,1 @@
-<!-- Preview image pending. Add the guide link once this repository is public. -->
+![Saved phrases beside the corner of the message field](assets/screenshots/main-en-light.png)

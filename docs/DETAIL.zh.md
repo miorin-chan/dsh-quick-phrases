@@ -1,1 +1,1 @@
-<!-- Preview image pending. Add the guide link once this repository is public. -->
+![输入框右上角弹出的常用附言](assets/screenshots/main-light.png)
