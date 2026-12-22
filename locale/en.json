@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Quick phrases",
-    "description": "Adds a subtle glowing upper-right composer corner that blooms 1–4 circular icon bubbles to append reusable phrases, with optional Whale post handoff.",
+    "description": "Hover over the glowing corner of the message field to add a saved phrase to your draft. Save phrases below first.",
     "detail": "docs/DETAIL.md"
   }
 }

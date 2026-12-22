@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Schnellphrasen",
-    "description": "Lässt die obere rechte Ecke des Eingabefelds sanft leuchten und öffnet 1–4 runde Symbolblasen für häufige Nachsätze (optional mit Whale post).",
-    "detail": "docs/DETAIL.md"
+    "description": "Zeigen Sie auf die leuchtende Ecke des Eingabefelds, um dem Entwurf einen gespeicherten Satz anzufügen. Legen Sie die Sätze zuerst unten an."
   }
 }

@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Phrases rapides",
-    "description": "Illumine doucement le coin supérieur droit de la saisie pour déployer 1 à 4 bulles rondes à icône (compatible avec Whale post).",
-    "detail": "docs/DETAIL.md"
+    "description": "Survolez le coin lumineux du champ de message pour ajouter une phrase enregistrée à votre brouillon. Enregistrez d’abord vos phrases ci-dessous."
   }
 }

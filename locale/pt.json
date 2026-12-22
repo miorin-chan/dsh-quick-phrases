@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Frases rápidas",
-    "description": "Ilumina suavemente o canto superior direito da caixa para soltar 1–4 bolhas circulares com ícone (opcionalmente com Whale post).",
-    "detail": "docs/DETAIL.md"
+    "description": "Passe o cursor pelo canto iluminado do campo de mensagem para adicionar uma frase salva ao rascunho. Antes, salve suas frases abaixo."
   }
 }
