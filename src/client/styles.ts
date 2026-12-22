@@ -1,4 +1,4 @@
-/** Scoped `.dqp-*` styles for the luminous upper-right corner arc, buoyant circular bubbles, and native manager modal. */
+/** Scoped `.dqp-*` styles for the upper-right corner arc (subtle default & luminous option), circular bubbles, and native manager modal. */
 
 /** A bubble's spot along its own angle, kept upright; interpolates along the arc when angles change. */
 const sprayTransform = (distance: number, scale: number) =>
@@ -23,7 +23,56 @@ export const ANCHOR_STYLES = `
   border-top-right-radius: var(--dsw-radius-panel, 20px);
   background: transparent; cursor: pointer; outline: none; overflow: visible;
 }
-.dqp-corner::before {
+.dqp-corner::after {
+  content: ""; position: absolute; top: 1.5px; right: 1.5px; width: 28px; height: 28px;
+  box-sizing: border-box; pointer-events: none;
+  border-top-right-radius: var(--dsw-radius-panel, 20px);
+}
+.dqp-corner:focus-visible {
+  box-shadow: inset -2px 2px 0 0 var(--dsw-focus-ring-color, var(--dqp-brand));
+}
+
+/* Subtle appearance (default): quiet neutral hairline rim and recessed matte bubbles, still at rest */
+.dqp-anchor-host[data-appearance="subtle"] {
+  --dqp-rim: color-mix(in srgb, var(--dsw-alias-label-tertiary, #81858c) 50%, transparent);
+  --dqp-rim-active: var(--dsw-alias-label-secondary, #61666b);
+  --dqp-bubble-bg: var(--dsw-alias-card-fill, #fafafa);
+  --dqp-bubble-bg-hover: var(--dsw-alias-button-floating-fill, #ffffff);
+  --dqp-bubble-shadow: 0 1px 4px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --dqp-bubble-shadow-hover: 0 3px 10px rgba(15, 23, 42, 0.09);
+}
+body[data-ds-dark-theme] .dqp-anchor-host[data-appearance="subtle"] {
+  --dqp-rim: color-mix(in srgb, var(--dsw-alias-label-tertiary, #adb2b8) 46%, transparent);
+  --dqp-rim-active: var(--dsw-alias-label-secondary, #cfd3d6);
+  --dqp-bubble-bg: var(--dsw-alias-bg-layer-1, #232324);
+  --dqp-bubble-bg-hover: var(--dsw-alias-button-floating-hover, #353638);
+  --dqp-bubble-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  --dqp-bubble-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.34);
+}
+.dqp-anchor-host[data-appearance="subtle"] .dqp-corner::after {
+  border-top: 1.25px solid var(--dqp-rim);
+  border-right: 1.25px solid var(--dqp-rim);
+  -webkit-mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.74) 28%, transparent 56%);
+  mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.74) 28%, transparent 56%);
+  opacity: 0.84;
+  transition: opacity 180ms ease, border-color 180ms ease;
+}
+.dqp-anchor-host[data-appearance="subtle"] .dqp-corner[data-armed="true"]::after,
+.dqp-anchor-host[data-appearance="subtle"] .dqp-corner:focus-visible::after {
+  border-top-color: var(--dqp-rim-active);
+  border-right-color: var(--dqp-rim-active);
+  opacity: 0.94;
+}
+@media (hover: hover) {
+  .dqp-anchor-host[data-appearance="subtle"] .dqp-corner:hover::after {
+    border-top-color: var(--dqp-rim-active);
+    border-right-color: var(--dqp-rim-active);
+    opacity: 0.94;
+  }
+}
+
+/* Luminous appearance: preserved breathing blue rim glow and buoyant glossy bubbles */
+.dqp-anchor-host[data-appearance="luminous"] .dqp-corner::before {
   content: ""; position: absolute; top: -12px; right: -12px; width: 44px; height: 44px;
   pointer-events: none;
   background: radial-gradient(circle at 50% 50%,
@@ -34,12 +83,9 @@ export const ANCHOR_STYLES = `
   animation: dqp-rim-breathe 4.4s ease-in-out infinite;
   transition: opacity 200ms ease, transform 220ms ease;
 }
-.dqp-corner::after {
-  content: ""; position: absolute; top: 1.5px; right: 1.5px; width: 28px; height: 28px;
-  box-sizing: border-box; pointer-events: none;
+.dqp-anchor-host[data-appearance="luminous"] .dqp-corner::after {
   border-top: 1.25px solid color-mix(in srgb, var(--dqp-sky) 86%, #ffffff 14%);
   border-right: 1.25px solid color-mix(in srgb, var(--dqp-sky) 86%, #ffffff 14%);
-  border-top-right-radius: var(--dsw-radius-panel, 20px);
   -webkit-mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.8) 32%, transparent 64%);
   mask-image: radial-gradient(circle at 100% 0%, #000 0%, rgba(0, 0, 0, 0.8) 32%, transparent 64%);
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--dqp-sky) 50%, transparent));
@@ -47,35 +93,32 @@ export const ANCHOR_STYLES = `
   animation: dqp-rim-breathe 4.4s ease-in-out infinite;
   transition: opacity 180ms ease, filter 180ms ease;
 }
-body[data-ds-dark-theme] .dqp-corner::before {
+body[data-ds-dark-theme] .dqp-anchor-host[data-appearance="luminous"] .dqp-corner::before {
   background: radial-gradient(circle at 50% 50%,
     color-mix(in srgb, #7dd3fc 34%, transparent) 0%,
     color-mix(in srgb, var(--dqp-brand) 14%, transparent) 26%,
     transparent 50%);
 }
-body[data-ds-dark-theme] .dqp-corner::after {
+body[data-ds-dark-theme] .dqp-anchor-host[data-appearance="luminous"] .dqp-corner::after {
   border-top-color: color-mix(in srgb, #7dd3fc 65%, var(--dqp-brand) 35%);
   border-right-color: color-mix(in srgb, #7dd3fc 65%, var(--dqp-brand) 35%);
 }
-.dqp-corner[data-armed="true"]::before,
-.dqp-corner:focus-visible::before { opacity: 1; transform: scale(1.1); }
-.dqp-corner[data-armed="true"]::after,
-.dqp-corner:focus-visible::after {
+.dqp-anchor-host[data-appearance="luminous"] .dqp-corner[data-armed="true"]::before,
+.dqp-anchor-host[data-appearance="luminous"] .dqp-corner:focus-visible::before { opacity: 1; transform: scale(1.1); }
+.dqp-anchor-host[data-appearance="luminous"] .dqp-corner[data-armed="true"]::after,
+.dqp-anchor-host[data-appearance="luminous"] .dqp-corner:focus-visible::after {
   opacity: 1;
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dqp-sky) 74%, transparent));
 }
 @media (hover: hover) {
-  .dqp-corner:hover::before { opacity: 1; transform: scale(1.14); }
-  .dqp-corner:hover::after {
+  .dqp-anchor-host[data-appearance="luminous"] .dqp-corner:hover::before { opacity: 1; transform: scale(1.14); }
+  .dqp-anchor-host[data-appearance="luminous"] .dqp-corner:hover::after {
     opacity: 1;
     filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dqp-sky) 74%, transparent));
   }
 }
-.dqp-corner:focus-visible {
-  box-shadow: inset -2px 2px 0 0 var(--dsw-focus-ring-color, var(--dqp-brand));
-}
 
-/* Buoyant 1–4 circular icon bubbles spraying out of the glowing corner, centered on its arc */
+/* 1–4 circular icon bubbles spraying out of the corner, centered on its arc */
 .dqp-bubble-spray {
   --dqp-bubble: 32px; pointer-events: none; position: absolute; z-index: 40; width: 0; height: 0;
   left: calc(var(--dqp-corner-radius) * -1); top: var(--dqp-corner-radius);
@@ -96,6 +139,35 @@ body[data-ds-dark-theme] .dqp-corner::after {
 .dqp-bubble {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: var(--dqp-bubble); height: var(--dqp-bubble); padding: 0; border-radius: 50%; corner-shape: round; cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.22, 1.24, 0.36, 1), background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 180ms ease, opacity 160ms ease;
+}
+.dqp-bubble::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%; corner-shape: round; pointer-events: none;
+  opacity: 0; transform: scale(0.82);
+}
+
+/* Subtle bubbles */
+.dqp-anchor-host[data-appearance="subtle"] .dqp-bubble {
+  border: 1px solid var(--dqp-border);
+  background: var(--dqp-bubble-bg);
+  color: var(--dsw-alias-label-tertiary, #81858c);
+  box-shadow: var(--dqp-bubble-shadow);
+}
+.dqp-anchor-host[data-appearance="subtle"] .dqp-bubble::after {
+  border: 1.25px solid color-mix(in srgb, var(--dsw-alias-label-tertiary, #81858c) 55%, transparent);
+}
+@media (hover: hover) {
+  .dqp-anchor-host[data-appearance="subtle"] .dqp-bubble:not(:disabled):hover {
+    transform: translate(calc(var(--dqp-out-x) * 1.5px), calc(var(--dqp-out-y) * 1.5px)) scale(1.06);
+    background: var(--dqp-bubble-bg-hover);
+    border-color: var(--dsw-alias-border-l4, rgba(15, 23, 42, 0.18));
+    color: var(--dsw-alias-label-primary, #111827);
+    box-shadow: var(--dqp-bubble-shadow-hover);
+  }
+}
+
+/* Luminous bubbles */
+.dqp-anchor-host[data-appearance="luminous"] .dqp-bubble {
   border: 1px solid color-mix(in srgb, var(--dqp-sky) 30%, var(--dqp-border));
   background: radial-gradient(circle at 30% 24%,
     rgba(255, 255, 255, 0.72) 0%,
@@ -104,22 +176,19 @@ body[data-ds-dark-theme] .dqp-corner::after {
   color: color-mix(in srgb, var(--dsw-alias-label-primary, #111827) 82%, var(--dqp-brand) 18%);
   box-shadow: 0 5px 15px rgba(15, 23, 42, 0.11), 0 1px 3px rgba(15, 23, 42, 0.07), inset 0 1px 1px rgba(255, 255, 255, 0.75);
   animation: dqp-bubble-bob var(--dqp-bob-dur, 3.4s) ease-in-out var(--dqp-bob-delay, 0s) infinite;
-  transition: transform 180ms cubic-bezier(0.22, 1.24, 0.36, 1), border-color 160ms ease, color 160ms ease, box-shadow 180ms ease, opacity 160ms ease;
 }
-body[data-ds-dark-theme] .dqp-bubble {
+body[data-ds-dark-theme] .dqp-anchor-host[data-appearance="luminous"] .dqp-bubble {
   background: radial-gradient(circle at 30% 24%,
     rgba(186, 230, 253, 0.22) 0%,
     color-mix(in srgb, var(--dqp-surface) 88%, var(--dqp-sky) 12%) 58%,
     color-mix(in srgb, var(--dqp-surface) 80%, var(--dqp-brand) 20%) 100%);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34), inset 0 1px 1px rgba(255, 255, 255, 0.18);
 }
-.dqp-bubble::after {
-  content: ""; position: absolute; inset: -3px; border-radius: 50%; corner-shape: round; pointer-events: none;
-  border: 1.5px solid var(--dqp-sky); opacity: 0; transform: scale(0.82);
+.dqp-anchor-host[data-appearance="luminous"] .dqp-bubble::after {
+  border: 1.5px solid var(--dqp-sky);
 }
-.dqp-bubble-spray:not([data-retracting="true"]) .dqp-bubble:disabled:not([data-popping="true"]) { opacity: 0.42; cursor: default; }
 @media (hover: hover) {
-  .dqp-bubble:not(:disabled):hover {
+  .dqp-anchor-host[data-appearance="luminous"] .dqp-bubble:not(:disabled):hover {
     animation-play-state: paused;
     transform: translate(calc(var(--dqp-out-x) * 2.5px), calc(var(--dqp-out-y) * 2.5px)) scale(1.11);
     color: var(--dqp-brand);
@@ -127,6 +196,8 @@ body[data-ds-dark-theme] .dqp-bubble {
     box-shadow: 0 8px 18px color-mix(in srgb, var(--dqp-brand) 22%, rgba(15, 23, 42, 0.14)), inset 0 1px 1px rgba(255, 255, 255, 0.85);
   }
 }
+
+.dqp-bubble-spray:not([data-retracting="true"]) .dqp-bubble:disabled:not([data-popping="true"]) { opacity: 0.42; cursor: default; }
 .dqp-bubble:not(:disabled):active { transform: scale(0.93); }
 .dqp-bubble:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dqp-brand));

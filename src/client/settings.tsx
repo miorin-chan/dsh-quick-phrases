@@ -2,12 +2,15 @@
 
 import { useId, useState, useSyncExternalStore } from 'react'
 import {
-  Button, IconListPenOutlineMedium, IconPlusOutlineRegular, IconSparkleMedium, StateDot, Switch,
+  Button, IconEyeOutlineMedium, IconListPenOutlineMedium, IconPlusOutlineRegular, IconSparkleMedium,
+  SegmentedControl, StateDot, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel } from '@miorin/dsh-plugin-knobs-ui'
 import { useQuickPhrasesForm } from './manager.js'
-import { MAX_PHRASES, NS, PACKAGE_NAME, saveHandoff, type SaveResult } from './phrases.js'
+import {
+  MAX_PHRASES, NS, PACKAGE_NAME, saveAppearance, saveHandoff, type QuickPhrasesAppearance, type SaveResult,
+} from './phrases.js'
 import type { QuickPhrasesController } from './store.js'
 import { SETTINGS_EXTRA_STYLES } from './styles.js'
 
@@ -15,14 +18,22 @@ type Props = PropsRuntime<'plugins.bundle.config'> & PropsLocale<typeof NS> & {
   readonly controller: QuickPhrasesController
 }
 
-export function QuickPhrasesSettings({ t, controller }: Props) {
-  const { status, writable, revision, phrases, handoffToWhalePost } = useQuickPhrasesForm(controller.form)
-  const serviceState = useSyncExternalStore(controller.service.state.subscribe, controller.service.state.getSnapshot)
-  const [pendingHandoff, setPendingHandoff] = useState<boolean>()
-  const [failure, setFailure] = useState<Exclude<SaveResult, 'ok'>>()
-  const handoffDescId = useId()
+type FailureState = {
+  readonly field: 'appearance' | 'handoff'
+  readonly error: Exclude<SaveResult, 'ok'>
+}
 
-  const locked = !writable || pendingHandoff !== undefined
+export function QuickPhrasesSettings({ t, controller }: Props) {
+  const { status, writable, revision, phrases, appearance, handoffToWhalePost } = useQuickPhrasesForm(controller.form)
+  const serviceState = useSyncExternalStore(controller.service.state.subscribe, controller.service.state.getSnapshot)
+  const [pendingAppearance, setPendingAppearance] = useState<QuickPhrasesAppearance>()
+  const [pendingHandoff, setPendingHandoff] = useState<boolean>()
+  const [failure, setFailure] = useState<FailureState>()
+  const id = useId()
+  const handoffDescId = `${id}-handoff-desc`
+
+  const locked = !writable || pendingAppearance !== undefined || pendingHandoff !== undefined
+  const activeAppearance = pendingAppearance ?? appearance
   const checked = pendingHandoff ?? handoffToWhalePost
   const connected = serviceState.presenterCount > 0
   const hasPhrases = phrases.length > 0
@@ -33,9 +44,22 @@ export function QuickPhrasesSettings({ t, controller }: Props) {
   const phrasesFeedback = status === 'loading'
     ? { text: t('loading'), tone: 'status' as const }
     : !writable ? { text: t('readOnly'), tone: 'status' as const } : undefined
+  const appearanceHint = activeAppearance === 'luminous' ? t('appearanceHintLuminous') : t('appearanceHintSubtle')
   const handoffHint = !checked
     ? t('handoffHintOff')
     : connected ? t('handoffHintConnected') : t('handoffHintWaiting')
+
+  async function selectAppearance(next: QuickPhrasesAppearance) {
+    if (locked || next === activeAppearance) return
+    setFailure(undefined)
+    setPendingAppearance(next)
+    try {
+      const result = await saveAppearance(controller.form, next, revision)
+      if (result !== 'ok') setFailure({ field: 'appearance', error: result })
+    } finally {
+      setPendingAppearance(undefined)
+    }
+  }
 
   async function toggleHandoff() {
     if (locked) return
@@ -44,7 +68,7 @@ export function QuickPhrasesSettings({ t, controller }: Props) {
     setPendingHandoff(next)
     try {
       const result = await saveHandoff(controller.form, next, revision)
-      if (result !== 'ok') setFailure(result)
+      if (result !== 'ok') setFailure({ field: 'handoff', error: result })
     } finally {
       setPendingHandoff(undefined)
     }
@@ -87,6 +111,27 @@ export function QuickPhrasesSettings({ t, controller }: Props) {
         }
       />
       <KnobRow
+        data-dsh-quick-phrases-appearance=""
+        icon={<IconEyeOutlineMedium size={16} />}
+        title={t('appearanceTitle')}
+        description={appearanceHint}
+        wrap="wide"
+        feedback={failure?.field === 'appearance' ? { text: t(failure.error), tone: 'alert' } : undefined}
+        control={
+          <SegmentedControl<QuickPhrasesAppearance>
+            id={`${id}-appearance`}
+            label={`${heading} · ${t('appearanceTitle')}`}
+            value={activeAppearance}
+            disabled={locked}
+            onChange={next => { void selectAppearance(next) }}
+            options={[
+              { value: 'subtle', label: t('appearanceSubtle') },
+              { value: 'luminous', label: t('appearanceLuminous') },
+            ]}
+          />
+        }
+      />
+      <KnobRow
         data-dsh-quick-phrases-handoff=""
         icon={<IconSparkleMedium size={16} />}
         title={t('handoffTitle')}
@@ -94,7 +139,7 @@ export function QuickPhrasesSettings({ t, controller }: Props) {
         description={handoffHint}
         descriptionId={handoffDescId}
         onTitleClick={locked ? undefined : () => { void toggleHandoff() }}
-        feedback={failure ? { text: t(failure), tone: 'alert' } : undefined}
+        feedback={failure?.field === 'handoff' ? { text: t(failure.error), tone: 'alert' } : undefined}
         control={
           <Switch
             label={`${heading} · ${t('handoffTitle')}`}

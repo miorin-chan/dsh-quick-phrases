@@ -10,15 +10,17 @@
 本插件包含轻量的 Host 配置声明与完整的 Client 交互层：
 
 - **Host（`src/host/index.ts`）**：
-  通过 `@deepseek-ai/schemastery` 声明易失 `Config`（全局 `phrases` 列表含 `id`/`icon`/`label`/`text`，
-  以及 `handoffToWhalePost` 开关），并通过 `settings.configure({ auto: false }, ctx.fiber)` 停用自动表单。
+  通过 `@deepseek-ai/schemastery` 声明易失 `Config`（全局 `phrases` 列表含 `id`/`icon`/`label`/`text`、
+  `appearance` 外观枚举 `'subtle' | 'luminous'` 默认 `'subtle'`，以及 `handoffToWhalePost` 开关），
+并通过 `settings.configure({ auto: false }, ctx.fiber)` 停用自动表单。
 - **内置图标集（`src/client/icons.ts`）**：内置 12 枚统一 `16×16` 描边开发语境 SVG 路径，
   新增附言时自动挑选未使用的图标；路径数组直接随 `quickPhrases` v1 协议暴露，供伴生呈现插件零拷贝复用。
 - **Client 插槽**：
   - `conversation.input.overlay`：
-    贴合 `--dsw-radius-panel` 渲染右上圆角微光与 `24×24px` 极小圆角热区（左键收起或再唤出，右键直达管理弹窗，
+    贴合 `--dsw-radius-panel` 渲染右上圆角弧线与 `24×24px` 极小圆角热区（按 `data-appearance="subtle" | "luminous"`
+    切换暗淡中性默认外观或原有微光外观，左键收起或再唤出，右键直达管理弹窗，
     打开 `/` 或 `@` 补全菜单时自动隐藏）；配置就绪但列表为空时带 `data-empty`，悬停用原生 `Tooltip` 提示右键打开设置，
-    左右键都打开管理弹窗；独立模式下移入即弹出前 1–4 枚灵动圆形图标气泡并保留至左键收起、发送或切换会话。
+    左右键都打开管理弹窗；独立模式下移入即弹出前 1–4 枚圆形图标气泡并保留至左键收起、发送或切换会话。
     发送以输入框 `phase` 判定：离开 `sending` / `submitting` 时草稿与附件均已清空才算宿主已接受，
     手动删空草稿始终停在 `plain`，不会触发收起。
     收起时气泡先带 `data-retracting` 滑回弧心再卸载；期间与草稿不可读时（输入法组字、
@@ -28,8 +30,8 @@
   - `shell.overlay`：挂载共享的 DSH 原生 `Modal` 管理弹窗，支持选图标、增删改、拖拽与方向键排序，
     并轻标示前 4 条角落项；附言编辑框贴合原生 `Input` 视觉并随内容自动增高（禁用手动拖拽缩放），
     内容为空时按 `Tab`（或点击提示胶囊）直接补全所选图标对应的推荐附言与标签，并支持 `⌘Enter` / `Ctrl+Enter` 快速保存。
-  - `plugins.bundle.config`（`view === 'page'`）：使用 `@miorin/dsh-plugin-knobs-ui` 展示已存条数、
-    管理/添加入口与「交由浮鲸传信呈现」开关。
+  - `plugins.bundle.config`（`view === 'page'`）：使用 `@miorin/dsh-plugin-knobs-ui` 展示已存条数、管理/添加入口、
+    「外观」分段切换（低调 / 微光）与「交由浮鲸传信呈现」开关。
 - **草稿编辑与撤销复原**：只读投影 `[data-composer-input]` DOM 为 detect 坐标（与 `dsh-draft-glossary` 同源策略），
   通过 `inputActions.insertText` 单步追加附言以保留 `@` 引用、引用块与 `⌘Z` 撤销；
   已破泡状态直接由草稿 `appliedIds` 派生，按 `⌘Z` 撤销后对应圆泡零额外状态自然复原。

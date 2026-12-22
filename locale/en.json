@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Quick phrases",
-    "description": "Hover over the glowing corner of the message field to add a saved phrase to your draft. Save phrases below first.",
+    "description": "Hover over the upper-right corner of the message field to add a saved phrase to your draft. Save phrases below first.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -41,7 +41,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const composerKey = composerKeyRef.current
 
   const inFlight = inputState.phase === 'sending' || inputState.phase === 'submitting'
-  const { ready } = useQuickPhrasesForm(controller.form)
+  const { ready, appearance } = useQuickPhrasesForm(controller.form)
   const hasPhrases = state.phrases.length > 0
   const delegated = state.handoffEnabled && state.presenterCount > 0
 
@@ -145,7 +145,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
 
   // Until the saved list arrives, nobody knows whether it is empty.
   if (!hasPhrases && !ready) {
-    return <div ref={hostRef} className="dqp-anchor-host" data-dsh-quick-phrases="" />
+    return <div ref={hostRef} className="dqp-anchor-host" data-dsh-quick-phrases="" data-appearance={appearance} />
   }
 
   const openManager = () => controller.openManager({ start: 'list' })
@@ -157,6 +157,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         ref={hostRef}
         className="dqp-anchor-host"
         data-dsh-quick-phrases=""
+        data-appearance={appearance}
         data-empty="true"
         data-hidden={menuOpen || undefined}
       >
@@ -233,6 +234,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       ref={hostRef}
       className="dqp-anchor-host"
       data-dsh-quick-phrases=""
+      data-appearance={appearance}
       data-hidden={menuOpen || undefined}
       data-delegated={delegated || undefined}
     >

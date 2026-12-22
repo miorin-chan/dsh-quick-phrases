@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an **Appearance** setting (`Subtle` / `Luminous`) and redesigned the default `Subtle` look
+  with a dimmer neutral corner rim and calm matte bubbles while keeping the original `Luminous` style available.
 - Sprayed the standalone corner bubbles diagonally out of the composer's rounded corner instead of a flat row,
   falling back to an arc above the composer when the right side has no room.
 - Slimmed the glowing corner rim and kept its halo closer to the arc.

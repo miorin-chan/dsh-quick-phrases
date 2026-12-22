@@ -37,6 +37,7 @@ const stubPrimitives = {
     React.createElement('button', { type: 'button', ...props }, icon as React.ReactNode, children as React.ReactNode),
   IconDragDotsFillRegular: noopIcon,
   IconEditOutlineRegular: noopIcon,
+  IconEyeOutlineMedium: noopIcon,
   IconListPenOutlineMedium: noopIcon,
   IconPlusOutlineRegular: noopIcon,
   IconSparkleMedium: noopIcon,
@@ -49,6 +50,25 @@ const stubPrimitives = {
         React.createElement('div', null, footer as React.ReactNode),
         React.createElement('button', { type: 'button', 'data-modal-close': '', onClick: onClose }, 'x'))
       : null,
+  SegmentedControl: ({ id, value, options, onChange, label, disabled }: {
+    id: string
+    value: string
+    options: readonly { value: string; label: string; disabled?: boolean }[]
+    onChange: (next: string) => void
+    label: string
+    disabled?: boolean
+  }) =>
+    React.createElement('div', { role: 'tablist', 'aria-label': label, id },
+      options.map(opt => React.createElement('button', {
+        key: opt.value,
+        type: 'button',
+        role: 'tab',
+        id: `${id}-${opt.value}`,
+        'data-value': opt.value,
+        'aria-selected': opt.value === value,
+        disabled: disabled || opt.disabled,
+        onClick: () => { if (!disabled && !opt.disabled && opt.value !== value) onChange(opt.value) },
+      }, opt.label))),
   StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
   Switch: ({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) =>
     React.createElement('button', {
@@ -192,25 +212,31 @@ function makeFakeInput(initialDraft = '', occurrences: InputState['occurrences']
   }
 }
 
-test('Host Config schema accepts icon-bound phrases and rejects invalid entries', () => {
+test('Host Config schema accepts icon-bound phrases and appearance, and rejects invalid entries', () => {
   const defaults = host.Config({}) as {
     phrases: { get(): unknown[] }
+    appearance: { get(): string }
     handoffToWhalePost: { get(): boolean }
   }
   assert.deepEqual(defaults.phrases.get(), [])
+  assert.equal(defaults.appearance.get(), 'subtle')
   assert.equal(defaults.handoffToWhalePost.get(), true)
 
   const valid = host.Config({
     phrases: [{ id: 'p1', icon: 'sparkle', label: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' }],
+    appearance: 'luminous',
     handoffToWhalePost: false,
   }) as {
     phrases: { get(): { id: string; icon?: string; label?: string; text: string }[] }
+    appearance: { get(): string }
     handoffToWhalePost: { get(): boolean }
   }
   assert.equal(valid.phrases.get().length, 1)
   assert.equal(valid.phrases.get()[0].icon, 'sparkle')
+  assert.equal(valid.appearance.get(), 'luminous')
   assert.equal(valid.handoffToWhalePost.get(), false)
 
+  assert.throws(() => host.Config({ appearance: 'neon' }))
   assert.throws(() => host.Config({ phrases: [{ id: 'p1', text: '   ' }] }))
   assert.throws(() => host.Config({ phrases: [{ id: '   ', text: 'hello' }] }))
   assert.throws(() => host.Config({ phrases: [{ id: 'p1', label: 'a'.repeat(49), text: 'ok' }] }))
@@ -270,7 +296,11 @@ test('planAppendPhrase and findPhraseSpan handle empty, trailing newlines, chips
   assert.equal(chipAppend.end, detect.length)
 })
 
-test('savePhrases persists icons and rejects duplicates, empty text, read-only forms, and conflicts', async () => {
+test('savePhrases and saveAppearance persist valid inputs and reject invalid, duplicate, read-only, and conflicted writes', async () => {
+  assert.equal(client.resolveAppearance(undefined), 'subtle')
+  assert.equal(client.resolveAppearance('luminous'), 'luminous')
+  assert.equal(client.resolveAppearance('unknown'), 'subtle')
+
   const form = makeFakeForm({ phrases: [{ id: 'p1', icon: 'sparkle', text: 'first' }], handoffToWhalePost: true })
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: 'first' }, { id: 'p2', text: 'first' }], 1), 'duplicate')
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: '   ' }], 1), 'invalid')
@@ -279,8 +309,15 @@ test('savePhrases persists icons and rejects duplicates, empty text, read-only f
   assert.equal(form.getSnapshot().revision, 2)
   assert.equal(form.getSnapshot().value?.phrases?.[0]?.icon, 'bolt')
 
+  assert.equal(await client.saveAppearance(form, 'neon' as never, 2), 'invalid')
+  assert.equal(await client.saveAppearance(form, 'luminous', 1), 'conflict')
+  assert.equal(await client.saveAppearance(form, 'luminous', 2), 'ok')
+  assert.equal(form.getSnapshot().revision, 3)
+  assert.equal(form.getSnapshot().value?.appearance, 'luminous')
+
   const readOnlyForm = makeFakeForm({ phrases: [] }, { writable: false })
   assert.equal(await client.savePhrases(readOnlyForm, [{ id: 'p1', text: 'x' }], 1), 'readOnly')
+  assert.equal(await client.saveAppearance(readOnlyForm, 'luminous', 1), 'readOnly')
   assert.equal(await client.saveHandoff(readOnlyForm, false, 1), 'readOnly')
 })
 
@@ -409,9 +446,13 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     const modalEntry = slots.get('shell.overlay')!
     await act(async () => { modalRoot.render(modalEntry.render({ t })) })
 
-    // 0 phrases -> the corner stays as an entry whose tooltip says how to open the settings
+    // 0 phrases -> the corner stays as an entry with the subtle default appearance and a tooltip explaining settings
     const host = () => anchorMount.querySelector('[data-dsh-quick-phrases]')!
     assert.equal(host().getAttribute('data-empty'), 'true')
+    assert.equal(host().getAttribute('data-appearance'), 'subtle')
+    const anchorCss = anchorMount.querySelector('style')?.textContent ?? ''
+    assert.match(anchorCss, /\[data-appearance="subtle"\]/)
+    assert.match(anchorCss, /\[data-appearance="luminous"\]/)
     const emptyCorner = anchorMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
     assert.equal(emptyCorner.getAttribute('data-tooltip'), '还没有常用附言 · 右键打开设置')
     assert.equal(emptyCorner.getAttribute('aria-label'), '还没有常用附言 · 右键打开设置')
@@ -671,7 +712,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await act(async () => { triggerMenu.remove() })
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-hidden'), null)
 
-    // Settings panel renders in page view, returns null in summary view, and toggles handoff
+    // Settings panel renders in page view, returns null in summary view, switches appearance live, and toggles handoff
     const settingsMount = dom.window.document.createElement('div')
     dom.window.document.body.appendChild(settingsMount)
     const settingsRoot = createRoot(settingsMount)
@@ -679,6 +720,68 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.equal(settingsEntry.render({ view: 'summary', t }), null)
     await act(async () => { settingsRoot.render(settingsEntry.render({ view: 'page', t })) })
     assert.ok(settingsMount.querySelector('[data-state-dot="done"]'))
+
+    const appearanceRow = settingsMount.querySelector('[data-dsh-quick-phrases-appearance]')!
+    const subtleTab = appearanceRow.querySelector<HTMLButtonElement>('[role="tab"][data-value="subtle"]')!
+    const luminousTab = appearanceRow.querySelector<HTMLButtonElement>('[role="tab"][data-value="luminous"]')!
+    assert.equal(subtleTab.getAttribute('aria-selected'), 'true')
+    assert.equal(luminousTab.getAttribute('aria-selected'), 'false')
+    assert.match(appearanceRow.textContent ?? '', new RegExp(client.LABELS.zh.appearanceHintSubtle))
+    assert.equal(host().getAttribute('data-appearance'), 'subtle')
+
+    await act(async () => { luminousTab.click() })
+    assert.equal(form.getSnapshot().value?.appearance, 'luminous')
+    assert.equal(luminousTab.getAttribute('aria-selected'), 'true')
+    assert.match(appearanceRow.textContent ?? '', new RegExp(client.LABELS.zh.appearanceHintLuminous))
+    assert.equal(host().getAttribute('data-appearance'), 'luminous')
+
+    await act(async () => { subtleTab.click() })
+    assert.equal(form.getSnapshot().value?.appearance, 'subtle')
+    assert.equal(host().getAttribute('data-appearance'), 'subtle')
+
+    // Appearance save failure surfaces inline on the appearance row only
+    const failingForm = makeFakeForm({ phrases: [], appearance: 'subtle', handoffToWhalePost: true }, { failMutate: true })
+    const failController = client.createQuickPhrasesController(failingForm)
+    const failMount = dom.window.document.createElement('div')
+    dom.window.document.body.appendChild(failMount)
+    const failRoot = createRoot(failMount)
+    const failSlots = new Map<string, (props: Record<string, unknown>) => React.ReactElement | null>()
+    const failDisposers: (() => void)[] = []
+    client.apply({
+      effect(fn: () => (() => void) | void) {
+        const clean = fn()
+        if (typeof clean === 'function') failDisposers.push(clean)
+      },
+      locale: { register: () => () => {} },
+      configForms: { get: () => failingForm },
+      provide: () => () => {},
+      sessions: { binding: () => undefined },
+      conversation: { input: { for: () => ({ focus() {} }) } },
+      slots: {
+        inject: (_name: string, install: () => () => void) => install(),
+        register(opts: Record<string, unknown>, render: (props: Record<string, unknown>) => React.ReactElement | null) {
+          failSlots.set(String(opts.name), render)
+          return () => { failSlots.delete(String(opts.name)) }
+        },
+      },
+    } as never)
+    await act(async () => { failRoot.render(failSlots.get('plugins.bundle.config')!({ view: 'page', t })) })
+    await act(async () => {
+      failMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-appearance] [role="tab"][data-value="luminous"]')!.click()
+    })
+    assert.equal(
+      failMount.querySelector('[data-dsh-quick-phrases-appearance]')?.parentElement?.querySelector('[role="alert"]')?.textContent,
+      client.LABELS.zh.saveFailed,
+    )
+    assert.equal(
+      failMount.querySelector('[data-dsh-quick-phrases-handoff]')?.parentElement?.querySelector('[role="alert"]'),
+      null,
+    )
+    await act(async () => { failRoot.unmount() })
+    for (const dispose of failDisposers.reverse()) dispose()
+    failController.dispose()
+    failMount.remove()
+
     const handoffSwitch = settingsMount.querySelector<HTMLButtonElement>('[role="switch"]')!
     await act(async () => { handoffSwitch.click() })
     assert.equal(service.state.getSnapshot().handoffEnabled, false)

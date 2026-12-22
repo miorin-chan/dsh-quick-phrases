@@ -10,8 +10,21 @@ type DraftOccurrence = InputState['occurrences'][number]
 export const NS = 'dsh-quick-phrases'
 export const PACKAGE_NAME = `@miorin/${NS}` as const
 
+export const APPEARANCES = ['subtle', 'luminous'] as const
+export type QuickPhrasesAppearance = (typeof APPEARANCES)[number]
+export const DEFAULT_APPEARANCE: QuickPhrasesAppearance = 'subtle'
+
+export function isQuickPhrasesAppearance(value: unknown): value is QuickPhrasesAppearance {
+  return value === 'subtle' || value === 'luminous'
+}
+
+export function resolveAppearance(raw: unknown): QuickPhrasesAppearance {
+  return isQuickPhrasesAppearance(raw) ? raw : DEFAULT_APPEARANCE
+}
+
 export interface QuickPhrasesConfig {
   readonly phrases?: readonly QuickPhraseRecord[]
+  readonly appearance?: QuickPhrasesAppearance
   readonly handoffToWhalePost?: boolean
 }
 
@@ -250,10 +263,10 @@ export function appliedPhraseIds(detectText: string, phrases: readonly QuickPhra
   return phrases.filter(phrase => findPhraseSpan(detectText, phrase.text) !== null).map(phrase => phrase.id)
 }
 
-async function saveField(
+async function saveField<K extends keyof QuickPhrasesConfig>(
   form: QuickPhrasesForm,
-  field: keyof QuickPhrasesConfig,
-  value: boolean | readonly QuickPhraseRecord[],
+  field: K,
+  value: NonNullable<QuickPhrasesConfig[K]>,
   revision: number,
 ): Promise<SaveResult> {
   const live = form.getSnapshot()
@@ -283,6 +296,15 @@ export async function savePhrases(
     normalized.push(serialized)
   }
   return saveField(form, 'phrases', normalized, revision)
+}
+
+export function saveAppearance(
+  form: QuickPhrasesForm,
+  appearance: QuickPhrasesAppearance,
+  revision: number,
+): Promise<SaveResult> {
+  if (!isQuickPhrasesAppearance(appearance)) return Promise.resolve('invalid')
+  return saveField(form, 'appearance', appearance, revision)
 }
 
 export function saveHandoff(form: QuickPhrasesForm, enabled: boolean, revision: number): Promise<SaveResult> {

@@ -12,6 +12,10 @@ export const Config = Schema.object({
     label: Schema.string().max(48),
     text: nonBlank().max(2000).required(),
   })).default([]).volatile(),
+  appearance: Schema.union([
+    Schema.const('subtle'),
+    Schema.const('luminous'),
+  ]).default('subtle').volatile(),
   handoffToWhalePost: Schema.boolean().default(true).volatile(),
 })
 

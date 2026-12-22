@@ -10,7 +10,7 @@ import { PHRASE_ICONS, phraseIconPaths, pickDefaultIcon, type PhraseIconId } fro
 import type { Translate } from './locale.js'
 import {
   makePhraseId, MAX_LABEL_LEN, MAX_PHRASES, MAX_TEXT_LEN, normalizePhraseText,
-  sanitizePhrases, savePhrases, serializePhrase, type NS, type QuickPhrasesForm, type SaveResult,
+  resolveAppearance, sanitizePhrases, savePhrases, serializePhrase, type NS, type QuickPhrasesForm, type SaveResult,
 } from './phrases.js'
 import { MAX_CORNER_BUBBLES, type QuickPhraseItem, type QuickPhraseRecord } from './protocol.js'
 import { rowOffset } from './reorder.js'
@@ -28,6 +28,7 @@ export function useQuickPhrasesForm(form: QuickPhrasesForm) {
     writable: ready && snapshot.writable,
     revision: snapshot.revision ?? 0,
     phrases: sanitizePhrases(snapshot.value?.phrases),
+    appearance: resolveAppearance(snapshot.value?.appearance),
     handoffToWhalePost: snapshot.value?.handoffToWhalePost ?? true,
   }
 }
