@@ -1,7 +1,6 @@
 {
   "name": "@miorin/dsh-quick-phrases",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
   "description": "Adds a luminous upper-right corner rim to the composer that blooms 1–4 circular icon bubbles for reusable phrases, with optional Whale post presentation.",
   "type": "module",
@@ -96,5 +95,17 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-quick-phrases.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-quick-phrases#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-quick-phrases/issues"
   }
 }
