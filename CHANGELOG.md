@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Made standalone corner open/close symmetric: bubbles glide back into the corner as soon
+  as the pointer leaves a slightly padded geometric exit zone (without blocking clicks or scroll underneath),
+  and left-clicking toggles open/closed without pinning while keeping the short hover-click grace guard.
+- Undoing (`⌘Z`) an applied phrase
+  while the standalone queue is closed now briefly opens the remaining `N - 1` bubbles first,
+  then blooms the restored bubble back in before auto-retracting (or handing off seamlessly
+  if the pointer enters the exit zone).
 - Added an **Appearance** setting (`Subtle` / `Luminous`) and redesigned the default `Subtle` look
   with a dimmer neutral corner rim and calm matte bubbles while keeping the original `Luminous` style available.
 - Sprayed the standalone corner bubbles diagonally out of the composer's rounded corner instead of a flat row,

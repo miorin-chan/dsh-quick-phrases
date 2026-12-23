@@ -6,8 +6,8 @@
 **Quick phrases** marks the upper-right rounded corner of the composer with a quiet neutral rim
 (or switch back to the breathing **Luminous** glow under **Appearance** in settings).
 While your list is empty, hovering it shows how to open the settings.
-Glide into that tiny corner arc to bloom 1–4 circular icon bubbles; click one to pop it into the end
-of your draft while the remaining bubbles stay open until you send or left-click the corner to tuck them away.
+Glide into that tiny corner arc to bloom 1–4 circular icon bubbles; click one to pop it into the end of your draft,
+move outside the padded exit zone to let them tuck back in, or left-click the corner to toggle.
 
 When **Whale post** (`@miorin/dsh-whale-post`) is also enabled,
 grazing the upper-right corner summons a normal whale beside the corner under Whale post's shared whale cap instead —
@@ -28,12 +28,13 @@ and hovering any normal whale on screen breathes out your circular icon bubbles.
    the first 4 appear as circular icon bubbles at the composer corner.
    Under **Appearance** in settings, choose between the quiet default **Subtle** style
    and the breathing blue-tinted **Luminous** style.
-3. Left-click the upper-right corner of the composer to tuck the bubbles away or call them back;
+3. Left-click the upper-right corner of the composer to toggle the bubbles open or closed;
    right-click it to reopen the manager modal.
-4. Hover the corner to bloom 1–4 circular bubbles (hover any bubble for its full text preview), then click to pop it
+4. Hover the corner to bloom 1–4 circular bubbles (hover any bubble for its full text preview)
+   and move outside the slightly larger exit zone to let them glide back in; click a bubble to pop it
    onto the end of your draft while keeping `@` references, quotes, focus, and single-step `⌘Z` undo intact.
-   Remaining bubbles stay open until you send, even if you delete the whole draft by hand;
-   undoing with `⌘Z` naturally restores the popped bubble.
+   Undoing with `⌘Z` while the bubbles are closed briefly opens the remaining bubbles first,
+   then blooms the restored bubble back in.
 
 ## Limits
 

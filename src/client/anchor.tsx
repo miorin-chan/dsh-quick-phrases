@@ -1,9 +1,13 @@
 /** Glowing upper-right corner arc (`conversation.input.overlay`) and 1–4 buoyant circular icon bubbles. */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { clippingAncestors, cornerSpray, measureCornerRoom, outwardSide, sprayPoint, type CornerRoom } from './corner-spray.js'
+import {
+  clippingAncestors, cornerSpray, measureCornerRoom, outwardSide, pointInCornerExitZone, sprayPoint,
+  type CornerRoom,
+} from './corner-spray.js'
 import { useQuickPhrasesForm } from './manager.js'
 import type { NS } from './phrases.js'
 import { appliedPhraseIds, isEditableDraft, projectDetectText } from './phrases.js'
@@ -16,7 +20,12 @@ const POP_MS = 230
 const RETRACT_MS = 240
 /** Reaching the corner already blooms the bubbles, so a click landing right behind the pointer must not undo it. */
 const HOVER_CLICK_GRACE_MS = 350
+/** When closed and a phrase is undone, open the remaining N-1 bubbles first, then pop the restored one in. */
+const RESTORE_STAGE_MS = 240
+/** Hold an undo-triggered reveal briefly before retracting if the pointer never enters the exit zone. */
+const UNDO_REVEAL_HOLD_MS = 1500
 const NO_ROOM: CornerRoom = { cornerRadius: 0, right: 0 }
+const EMPTY_IDS: ReadonlySet<string> = new Set()
 
 export type ComposerAnchorProps = PropsRuntime<'conversation.input.overlay'> & PropsLocale<typeof NS> & {
   readonly controller: QuickPhrasesController
@@ -30,15 +39,33 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const [mounted, setMounted] = useState(false)
   const [room, setRoom] = useState(NO_ROOM)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [popping, setPopping] = useState<ReadonlySet<string>>(() => new Set())
+  const [popping, setPopping] = useState<ReadonlySet<string>>(EMPTY_IDS)
+  const [stagedRestore, setStagedRestore] = useState<ReadonlySet<string>>(EMPTY_IDS)
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const cornerRef = useRef<HTMLButtonElement | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
   const editorRef = useRef<HTMLElement | null>(null)
   const popTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const revealRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; staging: boolean }>({ timer: null, staging: false })
   const hoverOpenedAtRef = useRef(-Infinity)
+  const pointerArmedRef = useRef(false)
+  const lastPointerTypeRef = useRef('')
+  const exitStateRef = useRef({ room: NO_ROOM, visibleCount: 0, peakCount: 0 })
+  const openRef = useRef(false)
+  openRef.current = open
+  const wasInFlightRef = useRef(false)
+  const prevAppliedRef = useRef<{ sessionId: string; topKey: string; applied: ReadonlySet<string> } | null>(null)
   const composerKeyRef = useRef(0)
   if (composerKeyRef.current === 0) composerKeyRef.current = nextComposerKey++
   const composerKey = composerKeyRef.current
+
+  const clearRevealTimer = () => {
+    if (revealRef.current.timer !== null) {
+      clearTimeout(revealRef.current.timer)
+      revealRef.current.timer = null
+    }
+    revealRef.current.staging = false
+  }
 
   const inFlight = inputState.phase === 'sending' || inputState.phase === 'submitting'
   const { ready, appearance } = useQuickPhrasesForm(controller.form)
@@ -67,9 +94,17 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     return () => clearTimeout(timer)
   }, [retracting])
 
+  useEffect(() => {
+    if (mounted) return
+    exitStateRef.current.peakCount = 0
+    pointerArmedRef.current = false
+    setStagedRestore(EMPTY_IDS)
+  }, [mounted])
+
   useEffect(() => () => {
     for (const timer of popTimersRef.current.values()) clearTimeout(timer)
     popTimersRef.current.clear()
+    clearRevealTimer()
   }, [])
 
   useLayoutEffect(() => {
@@ -131,6 +166,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
 
   const editable = isEditableDraft(inputState)
   const topPhrases = useMemo(() => state.phrases.slice(0, MAX_CORNER_BUBBLES), [state.phrases])
+  const topKey = useMemo(() => topPhrases.map(p => `${p.id}\0${p.text}`).join('\n'), [topPhrases])
   const detected = useMemo(() => {
     const detect = projectDetectText(editorRef.current, inputState)
     return detect === null ? null : new Set(appliedPhraseIds(detect, topPhrases))
@@ -142,6 +178,147 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     if (current) heldRef.current = current
   }, [current])
   const applied = current ?? heldRef.current
+
+  const visibleBubbles = mounted
+    ? topPhrases.filter(phrase => (!applied.has(phrase.id) && !stagedRestore.has(phrase.id)) || popping.has(phrase.id))
+    : []
+
+  useLayoutEffect(() => {
+    const prevPeak = exitStateRef.current.peakCount
+    exitStateRef.current = {
+      room,
+      visibleCount: visibleBubbles.length,
+      peakCount: spraying ? Math.max(prevPeak, visibleBubbles.length) : prevPeak,
+    }
+  }, [spraying, room, visibleBubbles.length])
+
+  // Close cleanly once the last remaining bubble finishes popping.
+  useEffect(() => {
+    if (open && !retracting && detected !== null && popping.size === 0 && stagedRestore.size === 0 && visibleBubbles.length === 0) {
+      setOpen(false)
+    }
+  }, [open, retracting, detected, popping.size, stagedRestore.size, visibleBubbles.length])
+
+  // Symmetric exit-zone close while open, without a pointer-blocking overlay over the composer or messages.
+  useEffect(() => {
+    if (!spraying) return
+    const inExitZone = (x: number, y: number): boolean => {
+      const corner = cornerRef.current
+      const host = hostRef.current
+      if (!corner || !host) return false
+      const { room: r, visibleCount, peakCount } = exitStateRef.current
+      const sprays = []
+      if (visibleCount > 0) sprays.push(cornerSpray(visibleCount, r))
+      if (peakCount > visibleCount) sprays.push(cornerSpray(peakCount, r))
+      const hostRect = host.getBoundingClientRect()
+      return pointInCornerExitZone({ x, y }, {
+        corner: corner.getBoundingClientRect(),
+        arcCenter: { x: hostRect.left - r.cornerRadius, y: hostRect.top + r.cornerRadius },
+        sprays,
+      })
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
+      if (inExitZone(event.clientX, event.clientY)) {
+        if (!pointerArmedRef.current) {
+          pointerArmedRef.current = true
+          clearRevealTimer()
+          setStagedRestore(EMPTY_IDS)
+        }
+        return
+      }
+      if (pointerArmedRef.current) setOpen(false)
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (hostRef.current?.contains(event.target as Node | null)) return
+      if (event.pointerType === 'touch' || !pointerArmedRef.current || !inExitZone(event.clientX, event.clientY)) {
+        setOpen(false)
+      }
+    }
+    const onLeaveWindow = () => {
+      if (pointerArmedRef.current) setOpen(false)
+    }
+    window.addEventListener('pointermove', onPointerMove, { passive: true })
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('blur', onLeaveWindow)
+    document.addEventListener('pointerleave', onLeaveWindow)
+    return () => {
+      clearRevealTimer()
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('blur', onLeaveWindow)
+      document.removeEventListener('pointerleave', onLeaveWindow)
+    }
+  }, [spraying])
+
+  // Undoing an applied phrase while closed opens the N-1 remaining bubbles first, then blooms the restored one in.
+  useEffect(() => {
+    if (inFlight) {
+      wasInFlightRef.current = true
+      return
+    }
+    const justSent = wasInFlightRef.current && inputState.draft.trim() === '' && inputState.attachmentIds.length === 0
+    wasInFlightRef.current = false
+    if (justSent) {
+      prevAppliedRef.current = detected === null ? null : { sessionId, topKey, applied: detected }
+      return
+    }
+    if (detected === null) return
+
+    const prev = prevAppliedRef.current
+    prevAppliedRef.current = { sessionId, topKey, applied: detected }
+    if (!prev || prev.sessionId !== sessionId || prev.topKey !== topKey || delegated || menuOpen || !hasPhrases) return
+
+    const restored = [...prev.applied].filter(id => !detected.has(id))
+    if (restored.length === 0) return
+
+    setPopping((cur) => {
+      let changed = false
+      const next = new Set(cur)
+      for (const id of restored) {
+        const timer = popTimersRef.current.get(id)
+        if (timer) { clearTimeout(timer); popTimersRef.current.delete(id) }
+        if (next.delete(id)) changed = true
+      }
+      return changed ? next : cur
+    })
+
+    const scheduleHold = () => {
+      clearRevealTimer()
+      revealRef.current.timer = setTimeout(() => {
+        revealRef.current.timer = null
+        if (!pointerArmedRef.current) setOpen(false)
+      }, UNDO_REVEAL_HOLD_MS)
+    }
+
+    if (openRef.current) {
+      if (revealRef.current.staging) setStagedRestore(cur => new Set([...cur, ...restored]))
+      else if (!pointerArmedRef.current && revealRef.current.timer !== null) scheduleHold()
+      return
+    }
+
+    if (cardRef.current) setRoom(measureCornerRoom(cardRef.current))
+    const restoredSet = new Set(restored)
+    const otherCount = topPhrases.filter(p => !detected.has(p.id) && !restoredSet.has(p.id)).length
+    clearRevealTimer()
+    pointerArmedRef.current = false
+    hoverOpenedAtRef.current = -Infinity
+    if (otherCount > 0) {
+      setStagedRestore(restoredSet)
+      setOpen(true)
+      revealRef.current.staging = true
+      revealRef.current.timer = setTimeout(() => {
+        revealRef.current.staging = false
+        revealRef.current.timer = null
+        setStagedRestore(EMPTY_IDS)
+        scheduleHold()
+      }, RESTORE_STAGE_MS)
+    } else {
+      setStagedRestore(EMPTY_IDS)
+      setOpen(true)
+      scheduleHold()
+    }
+  }, [inFlight, inputState.draft, inputState.attachmentIds.length, detected, sessionId, topKey, topPhrases, delegated, menuOpen, hasPhrases])
 
   // Until the saved list arrives, nobody knows whether it is empty.
   if (!hasPhrases && !ready) {
@@ -181,33 +358,42 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     )
   }
 
-  const openCorner = () => {
-    if (delegated && controller.summonPresenter()) {
-      setOpen(false)
-      return
-    }
+  const openStandalone = (armPointer: boolean, fromHover = false) => {
+    if (popping.size === 0 && topPhrases.every(p => applied.has(p.id))) return
+    hoverOpenedAtRef.current = fromHover ? (open ? hoverOpenedAtRef.current : performance.now()) : -Infinity
+    clearRevealTimer()
+    setStagedRestore(EMPTY_IDS)
+    pointerArmedRef.current = armPointer
     if (cardRef.current) setRoom(measureCornerRoom(cardRef.current))
     setOpen(true)
   }
 
-  const enterCorner = () => {
-    if (!open) hoverOpenedAtRef.current = performance.now()
-    openCorner()
+  const enterCorner = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === 'touch') return
+    if (delegated && controller.summonPresenter()) { setOpen(false); return }
+    openStandalone(true, true)
   }
 
-  const toggleCorner = () => {
+  const toggleCorner = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    const fromKeyboard = event.detail === 0
+    const fromTouch = !fromKeyboard && lastPointerTypeRef.current === 'touch'
+    lastPointerTypeRef.current = ''
     if (open) {
       if (performance.now() - hoverOpenedAtRef.current >= HOVER_CLICK_GRACE_MS) setOpen(false)
       return
     }
-    if (delegated && controller.dismissPresenter()) return
-    openCorner()
+    if (delegated && (controller.dismissPresenter() || controller.summonPresenter())) {
+      setOpen(false)
+      return
+    }
+    openStandalone(!fromKeyboard && !fromTouch)
   }
 
   const onBubbleClick = (phraseId: string) => {
     if (popping.has(phraseId)) return
     const result = controller.applyPhraseForComposer(composerKey, phraseId)
     if (result !== 'added') return
+    clearRevealTimer()
     setPopping(prev => new Set([...prev, phraseId]))
     const prevTimer = popTimersRef.current.get(phraseId)
     if (prevTimer) clearTimeout(prevTimer)
@@ -222,9 +408,6 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     }, POP_MS))
   }
 
-  const visibleBubbles = mounted
-    ? topPhrases.filter(phrase => !applied.has(phrase.id) || popping.has(phrase.id))
-    : []
   const spray = cornerSpray(visibleBubbles.length, room)
   const middle = (visibleBubbles.length - 1) / 2
   const cornerLabel = delegated ? t('cornerWhaleHint') : t('cornerHint')
@@ -237,6 +420,12 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       data-appearance={appearance}
       data-hidden={menuOpen || undefined}
       data-delegated={delegated || undefined}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          setOpen(false)
+        }
+      }}
     >
       <style>{ANCHOR_STYLES}</style>
       {visibleBubbles.length > 0 && (
@@ -294,6 +483,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         </div>
       )}
       <button
+        ref={cornerRef}
         type="button"
         className="dqp-corner"
         data-dsh-quick-phrases-corner=""
@@ -302,6 +492,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
         aria-expanded={delegated && !open ? undefined : open}
         title={t('cornerActionsHint')}
         onMouseDown={e => e.preventDefault()}
+        onPointerDown={e => { lastPointerTypeRef.current = e.pointerType }}
         onPointerEnter={enterCorner}
         onClick={toggleCorner}
         onContextMenu={event => {

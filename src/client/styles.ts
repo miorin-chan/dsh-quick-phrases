@@ -132,7 +132,7 @@ body[data-ds-dark-theme] .dqp-anchor-host[data-appearance="luminous"] .dqp-corne
 @starting-style {
   .dqp-bubble-slot { opacity: 0; transform: ${sprayTransform(0.42, 0.3)}; }
 }
-.dqp-bubble-spray[data-retracting="true"] .dqp-bubble-slot {
+.dqp-bubble-spray[data-retracting="true"] .dqp-bubble-slot:not(:has(.dqp-bubble[data-popping="true"])) {
   pointer-events: none; opacity: 0; transform: ${sprayTransform(0.42, 0.3)};
   transition: transform 240ms cubic-bezier(0.5, 0, 0.8, 0.5), opacity 220ms ease-in;
 }

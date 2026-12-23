@@ -4,10 +4,21 @@
  * Angles are in degrees, clockwise from straight up.
  */
 
+export interface SprayPoint {
+  readonly x: number
+  readonly y: number
+}
+
 export interface CornerSpray {
   readonly radius: number
   /** One angle per bubble, from the top edge around to the right side. */
   readonly angles: readonly number[]
+}
+
+export interface CornerExitZone {
+  readonly corner: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+  readonly arcCenter: SprayPoint
+  readonly sprays: readonly CornerSpray[]
 }
 
 export interface CornerRoom {
@@ -30,8 +41,11 @@ const SPRAYS: Readonly<Record<number, SprayShape>> = {
 const TOP_ARC = { radius: 100, lastAngle: 9, step: 22.5 } as const
 const BUBBLE_HALF = 16
 const EDGE_CLEARANCE = 6
+/** Extra margin around the corner trigger and bubbles that still counts as inside the open exit zone. */
+const EXIT_PAD = 12
+const SPOKE_PAD = 20
 
-export function sprayPoint(angle: number, radius: number): { readonly x: number; readonly y: number } {
+export function sprayPoint(angle: number, radius: number): SprayPoint {
   const rad = angle * Math.PI / 180
   return { x: Math.sin(rad) * radius, y: -Math.cos(rad) * radius }
 }
@@ -68,4 +82,50 @@ export function measureCornerRoom(card: HTMLElement): CornerRoom {
     cornerRadius: Number.parseFloat(window.getComputedStyle(card).borderTopRightRadius) || 0,
     right: edge - card.getBoundingClientRect().right,
   }
+}
+
+function distSqToSegment(p: SprayPoint, a: SprayPoint, b: SprayPoint): number {
+  const vx = b.x - a.x
+  const vy = b.y - a.y
+  const lenSq = vx * vx + vy * vy
+  if (lenSq === 0) return (p.x - a.x) ** 2 + (p.y - a.y) ** 2
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / lenSq))
+  return (p.x - (a.x + vx * t)) ** 2 + (p.y - (a.y + vy * t)) ** 2
+}
+
+function pointInTriangle(p: SprayPoint, a: SprayPoint, b: SprayPoint, c: SprayPoint): boolean {
+  if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) === 0) return false
+  const d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y)
+  const d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y)
+  const d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y)
+  return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
+}
+
+/**
+ * Pure geometric exit zone for open standalone bubbles: padded corner rect unioned with every bubble
+ * (plus `EXIT_PAD`) and the gapless fan connecting the corner center to the bubble arc.
+ */
+export function pointInCornerExitZone(point: SprayPoint, zone: CornerExitZone): boolean {
+  const { corner, arcCenter, sprays } = zone
+  if (
+    point.x >= corner.left - EXIT_PAD && point.x <= corner.right + EXIT_PAD
+    && point.y >= corner.top - EXIT_PAD && point.y <= corner.bottom + EXIT_PAD
+  ) return true
+
+  const origin = { x: (corner.left + corner.right) / 2, y: (corner.top + corner.bottom) / 2 }
+  const bubbleR2 = (BUBBLE_HALF + EXIT_PAD) ** 2
+  const spokeR2 = SPOKE_PAD ** 2
+  for (const spray of sprays) {
+    const centers = spray.angles.map((angle) => {
+      const offset = sprayPoint(angle, spray.radius)
+      return { x: arcCenter.x + offset.x, y: arcCenter.y + offset.y }
+    })
+    for (let i = 0; i < centers.length; i++) {
+      const c = centers[i]
+      if ((point.x - c.x) ** 2 + (point.y - c.y) ** 2 <= bubbleR2) return true
+      if (distSqToSegment(point, origin, c) <= spokeR2) return true
+      if (i > 0 && pointInTriangle(point, origin, centers[i - 1], c)) return true
+    }
+  }
+  return false
 }

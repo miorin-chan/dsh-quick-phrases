@@ -364,6 +364,50 @@ test('corner spray fans out to the right, and runs back along the top edge when 
   assert.deepEqual([-58, 9, 28, 62, 108].map(outwardSide), ['left', 'top', 'top', 'right', 'right'])
 })
 
+test('pointInCornerExitZone covers the padded corner, every bubble path, and peak popped slots without gaps', () => {
+  const { cornerSpray, pointInCornerExitZone, sprayPoint } = client
+  const corner = { left: 578, top: 298, right: 602, bottom: 322 }
+  const cornerCenter = { x: 590, y: 310 }
+  const cornerRadius = 20
+  const arcCenter = { x: 600 - cornerRadius, y: 300 + cornerRadius }
+
+  for (const right of [220, 20]) {
+    for (const count of [1, 2, 3, 4]) {
+      const spray = cornerSpray(count, { cornerRadius, right })
+      const zone = { corner, arcCenter, sprays: [spray] }
+      assert.equal(pointInCornerExitZone(cornerCenter, zone), true, `corner center inside (right=${right}, n=${count})`)
+      assert.equal(pointInCornerExitZone({ x: corner.left - 10, y: 310 }, zone), true, 'inside corner exit pad')
+      assert.equal(pointInCornerExitZone({ x: corner.left - 18, y: 340 }, zone), false, 'outside corner exit pad into composer')
+
+      const centers = spray.angles.map((angle) => {
+        const off = sprayPoint(angle, spray.radius)
+        return { x: arcCenter.x + off.x, y: arcCenter.y + off.y }
+      })
+      for (const b of centers) {
+        assert.equal(pointInCornerExitZone(b, zone), true, `bubble center inside (right=${right}, n=${count})`)
+        for (const t of [0.25, 0.5, 0.75]) {
+          const mid = { x: cornerCenter.x + (b.x - cornerCenter.x) * t, y: cornerCenter.y + (b.y - cornerCenter.y) * t }
+          assert.equal(pointInCornerExitZone(mid, zone), true, `walk t=${t} stays inside (right=${right}, n=${count})`)
+        }
+      }
+      for (let i = 1; i < centers.length; i++) {
+        const mid = { x: (centers[i - 1].x + centers[i].x) / 2, y: (centers[i - 1].y + centers[i].y) / 2 }
+        assert.equal(pointInCornerExitZone(mid, zone), true, `gap between bubbles stays inside (right=${right}, n=${count})`)
+      }
+      assert.equal(pointInCornerExitZone({ x: 400, y: 420 }, zone), false)
+      assert.equal(pointInCornerExitZone({ x: 760, y: 200 }, zone), false)
+    }
+  }
+
+  // Keeping the peak 4-bubble spray alongside the remaining 3 keeps a popped outer slot inside until the pointer leaves
+  const spray4 = cornerSpray(4, { cornerRadius, right: 220 })
+  const spray3 = cornerSpray(3, { cornerRadius, right: 220 })
+  const poppedOff = sprayPoint(spray4.angles[0], spray4.radius)
+  const poppedPos = { x: arcCenter.x + poppedOff.x, y: arcCenter.y + poppedOff.y }
+  assert.equal(pointInCornerExitZone(poppedPos, { corner, arcCenter, sprays: [spray3, spray4] }), true)
+  assert.equal(pointInCornerExitZone({ x: poppedPos.x, y: poppedPos.y - 34 }, { corner, arcCenter, sprays: [spray3, spray4] }), false)
+})
+
 test('Client apply handles the empty-list entry, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
   const { dom, cleanup } = setupDom()
   const { createRoot } = await import('react-dom/client')
@@ -491,19 +535,37 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.ok(corner.title)
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles do not auto-open before grazing corner')
 
-    // Graze corner (standalone): 4 circular icon bubbles bloom and stay until send
-    const enterCorner = () => act(async () => {
-      corner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }))
+    // Graze corner (standalone): 4 circular icon bubbles bloom, stay inside exit zone, and close symmetrically on exit
+    const rectOf = (left: number, top: number, right: number, bottom: number) =>
+      ({ left, top, right, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+    card.getBoundingClientRect = () => rectOf(100, 300, 600, 420)
+    host().getBoundingClientRect = () => rectOf(600, 300, 600, 300)
+    corner.getBoundingClientRect = () => rectOf(578, 298, 602, 322)
+    dom.window.innerWidth = 900
+
+    const pointerEvent = (type: string, init: MouseEventInit & { pointerType?: string } = {}) => {
+      const ev = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+      Object.defineProperty(ev, 'pointerType', { value: init.pointerType ?? 'mouse' })
+      return ev
+    }
+    const enterCorner = (pointerType = 'mouse') => act(async () => {
+      corner.dispatchEvent(pointerEvent('pointerover', { pointerType, clientX: 590, clientY: 310 }))
     })
     const leaveCorner = () => act(async () => {
       corner.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, relatedTarget: dom.window.document.body }))
     })
-    const clickCorner = () => act(async () => { corner.click() })
+    const movePointer = (clientX: number, clientY: number, pointerType = 'mouse') => act(async () => {
+      dom.window.dispatchEvent(pointerEvent('pointermove', { clientX, clientY, pointerType }))
+    })
+    const clickCorner = (opts: { detail?: number; pointerType?: string } = {}) => act(async () => {
+      if (opts.pointerType) corner.dispatchEvent(pointerEvent('pointerdown', { pointerType: opts.pointerType }))
+      corner.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: opts.detail ?? 0 }))
+    })
     const settle = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
     const bubbleGroup = () => anchorMount.querySelector<HTMLElement>('[data-dsh-quick-phrases-bubbles]')
     const bubbleIds = () => [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id'))
     await enterCorner()
-    await clickCorner()
+    await clickCorner({ detail: 1, pointerType: 'mouse' })
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'a click right behind the pointer keeps the fresh bloom')
     assert.equal(corner.getAttribute('aria-expanded'), 'true')
     const initialBubbles = [...anchorMount.querySelectorAll<HTMLButtonElement>('[data-phrase-id]')]
@@ -513,51 +575,130 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     const slotAngles = () => [...anchorMount.querySelectorAll<HTMLElement>('.dqp-bubble-slot')].map(el => el.style.getPropertyValue('--dqp-angle'))
     assert.deepEqual(slotAngles(), ['12deg', '44deg', '76deg', '108deg'], 'bubbles spray diagonally when the right side is free')
 
-    // Click p1 -> appends via insertText, restores focus, pops and disappears, leaving p2/p3/p4 floating
+    // Moving within the padded corner exit zone and out to the first bubble keeps the spray open
+    await movePointer(570, 310)
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'stays open inside padded corner exit zone')
+    const p1Pos = client.sprayPoint(12, 74)
+    await movePointer(600 + p1Pos.x, 300 + p1Pos.y)
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'stays open on bubble')
+
+    // Click p1 -> appends via insertText, restores focus, pops and disappears, leaving p2/p3/p4 open while inside exit zone
     await act(async () => { initialBubbles[0].click() })
     assert.equal(input.state.draft, '帮我优化一下缓存逻辑\n\n做完后，再回过头来检查一下我们的工作，确保实现是精简的')
     assert.equal(input.insertCalls.length, 1)
     assert.equal(input.setDraftCalls.length, 0)
     assert.equal(focusCount, 1)
     assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]')?.getAttribute('data-popping'), 'true')
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)) })
-    assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]'), null, 'popped bubble vanishes after animation')
-    assert.deepEqual(
-      [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
-      ['p2', 'p3', 'p4'],
-      'remaining bubbles stay afloat until send',
-    )
-    assert.deepEqual(slotAngles(), ['28deg', '62deg', '96deg'], 'remaining bubbles close ranks along the arc')
-
-    // Undo (⌘Z restores original draft) -> p1 bubble naturally returns with zero extra state!
-    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
-    assert.deepEqual(
-      [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id')),
-      ['p1', 'p2', 'p3', 'p4'],
-      'undoing appended phrase restores its bubble cleanly',
-    )
-
-    // Deleting the whole draft by hand keeps the bubbles out
-    await act(async () => { input.setState({ draft: '' }) })
     await settle(260)
-    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'an emptied draft is not a send')
-    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
+    assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]'), null, 'popped bubble vanishes after animation')
+    assert.deepEqual(bubbleIds(), ['p2', 'p3', 'p4'], 'remaining bubbles stay open while pointer remains in exit zone')
+    assert.deepEqual(slotAngles(), ['28deg', '62deg', '96deg'], 'remaining bubbles close ranks along the arc')
+    // Pointer sitting where p1 just popped still stays inside peak exit zone
+    await movePointer(600 + p1Pos.x, 300 + p1Pos.y)
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'popping an outer bubble never drops pointer out of exit zone')
 
-    // Left click glides the bubbles back into the corner before unmounting them, and the next one calls them out again
-    await clickCorner()
-    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'bubbles stay mounted while gliding back')
+    // Moving pointer outside the exit zone symmetrically retracts and closes the bubbles
+    await movePointer(420, 360)
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'leaving exit zone glides bubbles back')
     assert.equal(corner.getAttribute('aria-expanded'), 'false')
     await settle(280)
     assert.equal(bubbleGroup(), null)
-    await clickCorner()
+
+    // Undo (⌘Z) while closed opens the N-1 remaining bubbles first, then blooms the restored N-th bubble in
+    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'undo while closed opens the queue')
+    assert.deepEqual(bubbleIds(), ['p2', 'p3', 'p4'], 'stage 1 opens the N-1 remaining bubbles first')
+    // Moving mouse across composer while travelling toward the corner does not prematurely slam the undo reveal shut
+    await movePointer(460, 350)
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false)
+    await settle(260)
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'], 'stage 2 blooms the restored N-th bubble back into place')
+    // Entering the exit zone hands off seamlessly to normal hover/exit-zone close
+    await movePointer(590, 310)
+    await movePointer(420, 360)
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+
+    // Undo while closed when pointer never enters exit zone auto-retracts after the hold window
+    await enterCorner()
+    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p3"]')!.click() })
+    await settle(260)
+    await movePointer(420, 360)
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p4'], 'stage 1 opens N-1 remaining bubbles')
+    await settle(260)
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'], 'stage 2 blooms restored p3 in')
+    await settle(1560)
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'undo reveal auto-retracts if pointer never enters exit zone')
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+
+    // Popping all 4 bubbles closes cleanly; undoing one with 0 others remaining blooms it immediately
+    await clickCorner({ detail: 0 })
+    for (const id of ['p1', 'p2', 'p3', 'p4']) {
+      await act(async () => { anchorMount.querySelector<HTMLButtonElement>(`[data-phrase-id="${id}"]`)!.click() })
+    }
+    await settle(260)
+    assert.equal(corner.getAttribute('aria-expanded'), 'false', 'closes cleanly once every top bubble is applied')
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+    await act(async () => {
+      input.setState({ draft: input.state.draft.replace(/\n\n同步更新文档说明$/, '') })
+    })
+    assert.deepEqual(bubbleIds(), ['p4'], 'undoing when no other bubbles remain blooms the restored bubble right away')
+    await clickCorner({ detail: 0 })
+    await settle(280)
+    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    await clickCorner({ detail: 0 })
+    await settle(280)
+
+    // Left click toggles symmetrically without pinning: mouse click opens, leaving exit zone still closes; rapid clicks toggle immediately
+    await clickCorner({ detail: 1, pointerType: 'mouse' })
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
-    await clickCorner()
-    await clickCorner()
+    await movePointer(420, 360)
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'click-opened bubbles are not pinned and close on exit')
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+
+    await clickCorner({ detail: 1, pointerType: 'mouse' })
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
+    await clickCorner({ detail: 1, pointerType: 'mouse' })
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'second click closes immediately without hover grace')
+    await clickCorner({ detail: 1, pointerType: 'mouse' })
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'reopening mid-retraction turns the bubbles around')
     await settle(280)
     assert.ok(bubbleGroup(), 'the interrupted retraction never unmounts them')
 
-    // A refused send brings the bubbles back; an accepted one retracts them without resurrecting used phrases
+    // Touch ignores hover-open and toggles via tap / outside tap
+    await clickCorner({ detail: 1, pointerType: 'mouse' })
+    await settle(280)
+    await enterCorner('touch')
+    assert.equal(bubbleGroup(), null, 'touch pointerover does not hover-open')
+    await clickCorner({ detail: 1, pointerType: 'touch' })
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
+    await act(async () => {
+      card.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', clientX: 200, clientY: 360 }))
+    })
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'tapping outside closes touch-opened bubbles')
+    await settle(280)
+
+    // Keyboard opens with Escape dismissal, and manual draft clearing never closes open bubbles
+    await clickCorner({ detail: 0 })
+    assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
+    await act(async () => { input.setState({ draft: '' }) })
+    await settle(260)
+    assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'an emptied draft is not a send')
+    await act(async () => {
+      corner.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'Escape closes open bubbles')
+    await settle(280)
+
+    // A refused send brings the bubbles back; an accepted send retracts them without triggering an undo reveal
+    await clickCorner({ detail: 0 })
     await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
     await settle(260)
     assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'])
@@ -572,7 +713,18 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
     assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'], 'the emptied draft does not resurrect used phrases mid-retraction')
     await settle(280)
-    assert.equal(bubbleGroup(), null, 'bubbles clear on send')
+    assert.equal(bubbleGroup(), null, 'accepted send clears bubbles without triggering an undo reveal')
+
+    // Accepted send while already closed with an applied phrase also never triggers an undo reveal
+    await clickCorner({ detail: 0 })
+    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
+    await settle(260)
+    await clickCorner({ detail: 0 })
+    await settle(280)
+    assert.equal(bubbleGroup(), null)
+    await act(async () => { input.setState({ phase: 'sending' }) })
+    await act(async () => { input.setState({ phase: 'plain', draft: '' }) })
+    assert.equal(bubbleGroup(), null, 'sending while closed never triggers undo reveal')
 
     // Right-click glowing corner opens Manager modal directly
     await act(async () => { corner.dispatchEvent(contextMenu()) })
