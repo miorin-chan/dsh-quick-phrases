@@ -263,10 +263,12 @@ export function appliedPhraseIds(detectText: string, phrases: readonly QuickPhra
   return phrases.filter(phrase => findPhraseSpan(detectText, phrase.text) !== null).map(phrase => phrase.id)
 }
 
+type JsonFieldValue = string | number | boolean | null | JsonFieldValue[] | { [key: string]: JsonFieldValue }
+
 async function saveField<K extends keyof QuickPhrasesConfig>(
   form: QuickPhrasesForm,
   field: K,
-  value: NonNullable<QuickPhrasesConfig[K]>,
+  value: JsonFieldValue,
   revision: number,
 ): Promise<SaveResult> {
   const live = form.getSnapshot()
@@ -286,14 +288,19 @@ export async function savePhrases(
   next: readonly QuickPhraseRecord[],
   revision: number,
 ): Promise<SaveResult> {
-  const normalized: QuickPhraseRecord[] = []
+  const normalized: JsonFieldValue[] = []
   const seenTexts = new Set<string>()
   for (let i = 0; i < next.length; i++) {
     const serialized = serializePhrase(next[i], i)
     if (!serialized.text) return 'invalid'
     if (seenTexts.has(serialized.text)) return 'duplicate'
     seenTexts.add(serialized.text)
-    normalized.push(serialized)
+    normalized.push({
+      id: serialized.id,
+      text: serialized.text,
+      ...(serialized.label !== undefined ? { label: serialized.label } : {}),
+      ...(serialized.icon !== undefined ? { icon: serialized.icon } : {}),
+    })
   }
   return saveField(form, 'phrases', normalized, revision)
 }
