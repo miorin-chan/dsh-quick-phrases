@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-26
 
+- Support the DSH 0.4.0 release line.
 - Made standalone corner open/close symmetric: bubbles glide back into the corner as soon
   as the pointer leaves a slightly padded geometric exit zone (without blocking clicks or scroll underneath),
   and left-clicking toggles open/closed without pinning while keeping the short hover-click grace guard.

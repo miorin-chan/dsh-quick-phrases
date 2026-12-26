@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-quick-phrases",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Adds a luminous upper-right corner rim to the composer that blooms 1–4 circular icon bubbles for reusable phrases, with optional Whale post presentation.",
   "type": "module",
