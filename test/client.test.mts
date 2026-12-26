@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { JSDOM } from 'jsdom'
-import React, { act } from 'react'
+import React from 'react'
+import {
+  assertEightLocaleParity,
+  createTestConfigForm,
+  createTestContext,
+  installDomEnvironment,
+  loadClientBundle,
+  type TestConfigForm,
+} from '@miorin/dsh-plugin-test-kit'
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { QuickPhrasesConfig } from '../src/client/phrases.js'
+import type { QuickPhrasesConfig, QuickPhrasesForm } from '../src/client/phrases.js'
 import type { QuickPhrasesServiceV1 } from '../src/client/protocol.js'
-
-const require = createRequire(import.meta.url)
 
 // Load built Host entry
 const host = await import('../index.js') as {
@@ -16,132 +19,72 @@ const host = await import('../index.js') as {
   apply: (ctx: unknown) => void
 }
 
-// Load built Client entry through fake __ModuleLoader__
+// Load built Client entry through @miorin/dsh-plugin-test-kit
 type Client = typeof import('../src/client/index.js')
-type Registration = { id: string; factory: (req: (id: string) => unknown) => Client }
-let registration: Registration | undefined
-;(globalThis as Record<string, unknown>).window = {
-  __ModuleLoader__: {
-    load(entry: Registration) { registration = entry },
+const bundle = loadClientBundle<Client>(new URL('../client.js', import.meta.url), {
+  expectedId: '@miorin/dsh-quick-phrases',
+  primitiveOverrides: {
+    AnimatedRows: ({ children, className, role, label }: Record<string, unknown>) =>
+      React.createElement('div', { className, role, 'aria-label': label }, children as React.ReactNode),
+    Modal: ({ open, title, children, footer, onClose, className }: Record<string, unknown>) =>
+      open
+        ? React.createElement('div', { role: 'dialog', 'aria-label': title, className },
+          React.createElement('div', null, children as React.ReactNode),
+          React.createElement('div', null, footer as React.ReactNode),
+          React.createElement('button', { type: 'button', 'data-modal-close': '', onClick: onClose }, 'x'))
+        : null,
+    SegmentedControl: ({ id, value, options, onChange, label, disabled }: {
+      id: string
+      value: string
+      options: readonly { value: string; label: string; disabled?: boolean }[]
+      onChange: (next: string) => void
+      label: string
+      disabled?: boolean
+    }) =>
+      React.createElement('div', { role: 'tablist', 'aria-label': label, id },
+        options.map(opt => React.createElement('button', {
+          key: opt.value,
+          type: 'button',
+          role: 'tab',
+          id: `${id}-${opt.value}`,
+          'data-value': opt.value,
+          'aria-selected': opt.value === value,
+          disabled: disabled || opt.disabled,
+          onClick: () => { if (!disabled && !opt.disabled && opt.value !== value) onChange(opt.value) },
+        }, opt.label))),
+    Tooltip: ({ label, disabled, children }: { label: string; disabled?: boolean; children: React.ReactElement<Record<string, unknown>> }) =>
+      React.cloneElement(children, { 'data-tooltip': disabled ? undefined : label }),
   },
-}
-await import('../client.js')
-assert.ok(registration)
-assert.equal(registration.id, '@miorin/dsh-quick-phrases')
-
-const noopIcon = () => null
-const stubPrimitives = {
-  AnimatedRows: ({ children, className, role, label }: Record<string, unknown>) =>
-    React.createElement('div', { className, role, 'aria-label': label }, children as React.ReactNode),
-  Button: ({ children, icon, variant: _v, size: _s, ...props }: Record<string, unknown>) =>
-    React.createElement('button', { type: 'button', ...props }, icon as React.ReactNode, children as React.ReactNode),
-  IconDragDotsFillRegular: noopIcon,
-  IconEditOutlineRegular: noopIcon,
-  IconEyeOutlineMedium: noopIcon,
-  IconListPenOutlineMedium: noopIcon,
-  IconPlusOutlineRegular: noopIcon,
-  IconSparkleMedium: noopIcon,
-  IconTrashOutlineRegular: noopIcon,
-  Input: (props: Record<string, unknown>) => React.createElement('input', props),
-  Modal: ({ open, title, children, footer, onClose, className }: Record<string, unknown>) =>
-    open
-      ? React.createElement('div', { role: 'dialog', 'aria-label': title, className },
-        React.createElement('div', null, children as React.ReactNode),
-        React.createElement('div', null, footer as React.ReactNode),
-        React.createElement('button', { type: 'button', 'data-modal-close': '', onClick: onClose }, 'x'))
-      : null,
-  SegmentedControl: ({ id, value, options, onChange, label, disabled }: {
-    id: string
-    value: string
-    options: readonly { value: string; label: string; disabled?: boolean }[]
-    onChange: (next: string) => void
-    label: string
-    disabled?: boolean
-  }) =>
-    React.createElement('div', { role: 'tablist', 'aria-label': label, id },
-      options.map(opt => React.createElement('button', {
-        key: opt.value,
-        type: 'button',
-        role: 'tab',
-        id: `${id}-${opt.value}`,
-        'data-value': opt.value,
-        'aria-selected': opt.value === value,
-        disabled: disabled || opt.disabled,
-        onClick: () => { if (!disabled && !opt.disabled && opt.value !== value) onChange(opt.value) },
-      }, opt.label))),
-  StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
-  Switch: ({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) =>
-    React.createElement('button', {
-      type: 'button', role: 'switch', 'aria-label': label, 'aria-checked': checked, disabled,
-      onClick: () => { if (!disabled) onChange(!checked) },
-    }),
-  Tooltip: ({ label, disabled, children }: { label: string; disabled?: boolean; children: React.ReactElement<Record<string, unknown>> }) =>
-    React.cloneElement(children, { 'data-tooltip': disabled ? undefined : label }),
-}
-
-const client = registration.factory(id => {
-  if (id === '@deepseek-ai/dsh-client-ui-primitives') return stubPrimitives
-  return require(id)
 })
+const client = bundle.plugin
 
-function setupDom() {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
-  const prev = {
-    window: globalThis.window,
-    document: globalThis.document,
-    Node: globalThis.Node,
-    HTMLElement: globalThis.HTMLElement,
-    MutationObserver: globalThis.MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
-  }
-  Object.assign(globalThis, {
-    window: dom.window,
-    document: dom.window.document,
-    Node: dom.window.Node,
-    HTMLElement: dom.window.HTMLElement,
-    MutationObserver: dom.window.MutationObserver,
-    IS_REACT_ACT_ENVIRONMENT: true,
+function makeFakeForm(
+  initial: QuickPhrasesConfig = { phrases: [], handoffToWhalePost: true },
+  opts: { writable?: boolean; failMutate?: boolean } = {},
+) {
+  return createTestConfigForm<QuickPhrasesConfig>(initial, {
+    writable: opts.writable ?? true,
+    rejectWrites: opts.failMutate ?? false,
   })
-  return {
-    dom,
-    cleanup() {
-      Object.assign(globalThis, prev)
-      dom.window.close()
-    },
-  }
 }
 
-function makeFakeForm(initial: QuickPhrasesConfig = { phrases: [], handoffToWhalePost: true }, opts: { writable?: boolean; failMutate?: boolean } = {}) {
-  let snap: ConfigFormSnapshot<QuickPhrasesConfig> = {
-    status: 'ready',
-    revision: 1,
-    writable: opts.writable ?? true,
-    value: initial,
-  } as ConfigFormSnapshot<QuickPhrasesConfig>
-  const listeners = new Set<() => void>()
-  const emit = () => { for (const l of [...listeners]) l() }
-  // DSH's form is a class instance, so detached methods must fail here as they do there
-  const form = {
-    listeners,
-    getSnapshot() { void this.listeners; return snap },
-    subscribe(l: () => void) { this.listeners.add(l); return () => { listeners.delete(l) } },
-    async mutate(ops: readonly { op: string; path: readonly string[]; value?: unknown }[], revision: number) {
-      if (!snap.writable || snap.status !== 'ready' || snap.revision !== revision) return false
-      if (opts.failMutate) return false
-      const next = { ...(snap.value ?? {}) } as Record<string, unknown>
-      for (const op of ops) {
-        if (op.op === 'set' && op.path.length === 1) next[op.path[0]] = op.value
-      }
-      snap = { ...snap, revision: (snap.revision ?? 0) + 1, value: next as QuickPhrasesConfig }
-      emit()
-      return true
+function makeQuickPhrasesContext(
+  form: TestConfigForm<QuickPhrasesConfig>,
+  opts: { onFocus?: () => void; hasBinding?: boolean } = {},
+) {
+  const ctx = createTestContext({
+    services: {
+      sessions: { binding: () => (opts.hasBinding === false ? undefined : { ctx: {} }) },
+      conversation: { input: { for: () => ({ focus: () => { opts.onFocus?.() } }) } },
     },
-    setSnapshot(next: Partial<ConfigFormSnapshot<QuickPhrasesConfig>>) {
-      snap = { ...snap, ...next }
-      emit()
-    },
+  })
+  ctx.configForms.register(client.NS, form)
+  const originalProvide = ctx.provide.bind(ctx)
+  ctx.provide = (name: string, value?: unknown) => {
+    originalProvide(name, value)
+    return () => { ctx.removeService(name) }
   }
-  return form as unknown as QuickPhrasesConfig & ConfigForm<QuickPhrasesConfig> & { setSnapshot(next: Partial<ConfigFormSnapshot<QuickPhrasesConfig>>): void }
+  return ctx
 }
 
 function makeFakeInput(initialDraft = '', occurrences: InputState['occurrences'] = []) {
@@ -249,10 +192,8 @@ test('curated icon set resolves defaults cleanly and all 8 locales have complete
   assert.equal(client.pickDefaultIcon([{ icon: 'sparkle' }]), 'test')
   assert.ok(client.phraseIconPaths('sparkle').length >= 1)
 
-  const enKeys = Object.keys(client.LABELS.en).sort()
-  assert.equal(Object.keys(client.LABELS).length, 8)
+  assertEightLocaleParity(client.LABELS)
   for (const [lang, table] of Object.entries(client.LABELS)) {
-    assert.deepEqual(Object.keys(table).sort(), enKeys, `locale ${lang} matches en keys`)
     for (const { id } of client.PHRASE_ICONS) {
       assert.ok(table[`icon_${id}` as keyof typeof table].trim().length > 0, `${lang} icon_${id}`)
       assert.ok(table[`preset_${id}` as keyof typeof table].trim().length > 0, `${lang} preset_${id}`)
@@ -301,7 +242,7 @@ test('savePhrases and saveAppearance persist valid inputs and reject invalid, du
   assert.equal(client.resolveAppearance('luminous'), 'luminous')
   assert.equal(client.resolveAppearance('unknown'), 'subtle')
 
-  const form = makeFakeForm({ phrases: [{ id: 'p1', icon: 'sparkle', text: 'first' }], handoffToWhalePost: true })
+  const form = makeFakeForm({ phrases: [{ id: 'p1', icon: 'sparkle', text: 'first' }], handoffToWhalePost: true }) as unknown as QuickPhrasesForm
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: 'first' }, { id: 'p2', text: 'first' }], 1), 'duplicate')
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: '   ' }], 1), 'invalid')
   assert.equal(await client.savePhrases(form, [{ id: 'p1', text: 'updated' }], 99), 'conflict')
@@ -315,7 +256,7 @@ test('savePhrases and saveAppearance persist valid inputs and reject invalid, du
   assert.equal(form.getSnapshot().revision, 3)
   assert.equal(form.getSnapshot().value?.appearance, 'luminous')
 
-  const readOnlyForm = makeFakeForm({ phrases: [] }, { writable: false })
+  const readOnlyForm = makeFakeForm({ phrases: [] }, { writable: false }) as unknown as QuickPhrasesForm
   assert.equal(await client.savePhrases(readOnlyForm, [{ id: 'p1', text: 'x' }], 1), 'readOnly')
   assert.equal(await client.saveAppearance(readOnlyForm, 'luminous', 1), 'readOnly')
   assert.equal(await client.saveHandoff(readOnlyForm, false, 1), 'readOnly')
@@ -409,73 +350,43 @@ test('pointInCornerExitZone covers the padded corner, every bubble path, and pea
 })
 
 test('Client apply handles the empty-list entry, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
-  const { dom, cleanup } = setupDom()
+  const dom = installDomEnvironment({ fromUrl: import.meta.url })
+  const roots = bundle.createRootManager()
   const { createRoot } = await import('react-dom/client')
   try {
     // Start empty: the corner glows as an entry to the settings
     const form = makeFakeForm({ phrases: [], handoffToWhalePost: true })
-
-    const slots = new Map<string, { opts: Record<string, unknown>; render: (props: Record<string, unknown>) => React.ReactElement | null }>()
-    const provided = new Map<string, unknown>()
-    const disposers: (() => void)[] = []
-    let localeRegistered = false
     let focusCount = 0
+    const ctx = makeQuickPhrasesContext(form, { onFocus: () => { focusCount += 1 } })
 
-    const fakeCtx = {
-      effect(fn: () => (() => void) | void) {
-        const clean = fn()
-        if (typeof clean === 'function') disposers.push(clean)
-      },
-      locale: {
-        register(_ns: string, labels: Record<string, unknown>) {
-          localeRegistered = Object.keys(labels).length === 8
-          return () => { localeRegistered = false }
-        },
-      },
-      configForms: { get: () => form },
-      provide(name: string, value: unknown) {
-        provided.set(name, value)
-        return () => { provided.delete(name) }
-      },
-      sessions: { binding: () => ({ ctx: {} }) },
-      conversation: { input: { for: () => ({ focus: () => { focusCount += 1 } }) } },
-      slots: {
-        inject(_name: string, install: () => () => void) { return install() },
-        register(opts: Record<string, unknown>, render: (props: Record<string, unknown>) => React.ReactElement | null) {
-          const name = String(opts.name)
-          slots.set(name, { opts, render })
-          return () => { slots.delete(name) }
-        },
-      },
-    }
+    client.apply(ctx as never)
+    assert.equal(ctx.locale.hasNamespace(client.NS), true)
+    assert.equal(Object.keys(ctx.locale.getNamespace(client.NS)!).length, 8)
+    assert.deepEqual(
+      ['conversation.input.overlay', 'plugins.bundle.config', 'shell.overlay'].filter(name => ctx.slots.has(name)),
+      ['conversation.input.overlay', 'plugins.bundle.config', 'shell.overlay'],
+    )
+    assert.equal(ctx.slots.size, 3)
 
-    client.apply(fakeCtx as never)
-    assert.equal(localeRegistered, true)
-    assert.deepEqual([...slots.keys()].sort(), ['conversation.input.overlay', 'plugins.bundle.config', 'shell.overlay'])
-
-    const service = provided.get(client.QUICK_PHRASES_SERVICE) as QuickPhrasesServiceV1
+    const service = ctx.get(client.QUICK_PHRASES_SERVICE) as QuickPhrasesServiceV1
     assert.ok(client.isQuickPhrasesServiceV1(service))
 
-    const t = (key: keyof typeof client.LABELS.zh, params?: Record<string, unknown>) => {
-      let str: string = client.LABELS.zh[key]
-      if (params) for (const [k, v] of Object.entries(params)) str = str.replace(`{${k}}`, String(v))
-      return str
-    }
+    const t = ctx.locale.bind(client.NS)
     const input = makeFakeInput('帮我优化一下缓存逻辑')
-    const card = dom.window.document.createElement('div')
+    const card = dom.document.createElement('div')
     card.setAttribute('data-composer-card', '')
-    const overlay = dom.window.document.createElement('div')
+    const overlay = dom.document.createElement('div')
     overlay.setAttribute('data-composer-overlay', '')
-    const anchorMount = dom.window.document.createElement('div')
+    const anchorMount = dom.document.createElement('div')
     overlay.appendChild(anchorMount)
     card.appendChild(overlay)
-    dom.window.document.body.appendChild(card)
+    dom.document.body.appendChild(card)
 
-    const anchorEntry = slots.get('conversation.input.overlay')!
-    const injectedAnchor = (anchorEntry.opts.inject as (sid: string) => Record<string, unknown>)('sess-1')
-    const root = createRoot(anchorMount)
-    await act(async () => {
-      root.render(anchorEntry.render({
+    const anchorEntry = ctx.slots.require('conversation.input.overlay')
+    const injectedAnchor = (anchorEntry.options.inject as unknown as (sid: string) => Record<string, unknown>)('sess-1')
+    const anchorRoot = createRoot(anchorMount)
+    await roots.act(async () => {
+      anchorRoot.render(React.createElement(anchorEntry.component, {
         sessionId: 'sess-1',
         useInput: input.useInput,
         inputActions: input.actions,
@@ -484,11 +395,8 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
       }))
     })
 
-    const modalMount = dom.window.document.createElement('div')
-    dom.window.document.body.appendChild(modalMount)
-    const modalRoot = createRoot(modalMount)
-    const modalEntry = slots.get('shell.overlay')!
-    await act(async () => { modalRoot.render(modalEntry.render({ t })) })
+    const modalView = await roots.mountSlotAsync(ctx.slots.require('shell.overlay'), { locale: ctx.locale })
+    const modalMount = modalView.container
 
     // 0 phrases -> the corner stays as an entry with the subtle default appearance and a tooltip explaining settings
     const host = () => anchorMount.querySelector('[data-dsh-quick-phrases]')!
@@ -501,26 +409,26 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.equal(emptyCorner.getAttribute('data-tooltip'), '还没有常用附言 · 右键打开设置')
     assert.equal(emptyCorner.getAttribute('aria-label'), '还没有常用附言 · 右键打开设置')
     assert.equal(emptyCorner.hasAttribute('title'), false, 'one tooltip, not two')
-    await act(async () => { emptyCorner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'an empty list blooms nothing')
-    assert.equal(modalMount.querySelector('[role="dialog"]'), null, 'hovering opens nothing')
+    await roots.act(async () => { emptyCorner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+    assert.ok(!anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), 'an empty list blooms nothing')
+    assert.ok(!modalMount.querySelector('[role="dialog"]'), 'hovering opens nothing')
     const contextMenu = () => new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })
     for (const event of [contextMenu(), new dom.window.MouseEvent('click', { bubbles: true })]) {
-      await act(async () => { emptyCorner.dispatchEvent(event) })
+      await roots.act(async () => { emptyCorner.dispatchEvent(event) })
       assert.ok(modalMount.querySelector('[role="dialog"]'), `${event.type} on the empty corner opens the manager`)
-      await act(async () => { modalMount.querySelector<HTMLButtonElement>('[data-modal-close]')!.click() })
-      assert.equal(modalMount.querySelector('[role="dialog"]'), null)
+      await roots.act(async () => { modalMount.querySelector<HTMLButtonElement>('[data-modal-close]')!.click() })
+      assert.ok(!modalMount.querySelector('[role="dialog"]'))
     }
 
     // A list that has not arrived is not an empty one
-    await act(async () => { form.setSnapshot({ status: 'loading' }) })
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-corner]'), null)
-    await act(async () => { form.setSnapshot({ status: 'ready' }) })
+    await roots.act(async () => { form.publish({ status: 'loading' }) })
+    assert.ok(!anchorMount.querySelector('[data-dsh-quick-phrases-corner]'))
+    await roots.act(async () => { form.publish({ status: 'ready' }) })
     assert.ok(anchorMount.querySelector('[data-dsh-quick-phrases-corner]'))
 
     // Populate 5 phrases -> corner appears, and only top 4 bloom as circular bubbles
-    await act(async () => {
-      await client.savePhrases(form, [
+    await roots.act(async () => {
+      await client.savePhrases(form as unknown as QuickPhrasesForm, [
         { id: 'p1', icon: 'sparkle', label: '精简复查', text: '做完后，再回过头来检查一下我们的工作，确保实现是精简的' },
         { id: 'p2', icon: 'test', label: '补充测试', text: '请补充单元测试' },
         { id: 'p3', icon: 'search', text: '先定位根因再动手改' },
@@ -533,7 +441,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.ok(corner)
     assert.equal(corner.hasAttribute('data-tooltip'), false, 'the extra tooltip belongs to the empty list only')
     assert.ok(corner.title)
-    assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), null, 'bubbles do not auto-open before grazing corner')
+    assert.ok(!anchorMount.querySelector('[data-dsh-quick-phrases-bubbles]'), 'bubbles do not auto-open before grazing corner')
 
     // Graze corner (standalone): 4 circular icon bubbles bloom, stay inside exit zone, and close symmetrically on exit
     const rectOf = (left: number, top: number, right: number, bottom: number) =>
@@ -548,20 +456,20 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
       Object.defineProperty(ev, 'pointerType', { value: init.pointerType ?? 'mouse' })
       return ev
     }
-    const enterCorner = (pointerType = 'mouse') => act(async () => {
+    const enterCorner = (pointerType = 'mouse') => roots.act(async () => {
       corner.dispatchEvent(pointerEvent('pointerover', { pointerType, clientX: 590, clientY: 310 }))
     })
-    const leaveCorner = () => act(async () => {
-      corner.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, relatedTarget: dom.window.document.body }))
+    const leaveCorner = () => roots.act(async () => {
+      corner.dispatchEvent(new dom.window.MouseEvent('pointerout', { bubbles: true, relatedTarget: dom.document.body }))
     })
-    const movePointer = (clientX: number, clientY: number, pointerType = 'mouse') => act(async () => {
+    const movePointer = (clientX: number, clientY: number, pointerType = 'mouse') => roots.act(async () => {
       dom.window.dispatchEvent(pointerEvent('pointermove', { clientX, clientY, pointerType }))
     })
-    const clickCorner = (opts: { detail?: number; pointerType?: string } = {}) => act(async () => {
+    const clickCorner = (opts: { detail?: number; pointerType?: string } = {}) => roots.act(async () => {
       if (opts.pointerType) corner.dispatchEvent(pointerEvent('pointerdown', { pointerType: opts.pointerType }))
       corner.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: opts.detail ?? 0 }))
     })
-    const settle = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+    const settle = (ms: number) => roots.act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
     const bubbleGroup = () => anchorMount.querySelector<HTMLElement>('[data-dsh-quick-phrases-bubbles]')
     const bubbleIds = () => [...anchorMount.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id'))
     await enterCorner()
@@ -583,14 +491,14 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'stays open on bubble')
 
     // Click p1 -> appends via insertText, restores focus, pops and disappears, leaving p2/p3/p4 open while inside exit zone
-    await act(async () => { initialBubbles[0].click() })
+    await roots.act(async () => { initialBubbles[0].click() })
     assert.equal(input.state.draft, '帮我优化一下缓存逻辑\n\n做完后，再回过头来检查一下我们的工作，确保实现是精简的')
     assert.equal(input.insertCalls.length, 1)
     assert.equal(input.setDraftCalls.length, 0)
     assert.equal(focusCount, 1)
     assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]')?.getAttribute('data-popping'), 'true')
     await settle(260)
-    assert.equal(anchorMount.querySelector('[data-phrase-id="p1"]'), null, 'popped bubble vanishes after animation')
+    assert.ok(!anchorMount.querySelector('[data-phrase-id="p1"]'), 'popped bubble vanishes after animation')
     assert.deepEqual(bubbleIds(), ['p2', 'p3', 'p4'], 'remaining bubbles stay open while pointer remains in exit zone')
     assert.deepEqual(slotAngles(), ['28deg', '62deg', '96deg'], 'remaining bubbles close ranks along the arc')
     // Pointer sitting where p1 just popped still stays inside peak exit zone
@@ -602,10 +510,10 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'leaving exit zone glides bubbles back')
     assert.equal(corner.getAttribute('aria-expanded'), 'false')
     await settle(280)
-    assert.equal(bubbleGroup(), null)
+    assert.ok(!bubbleGroup())
 
     // Undo (⌘Z) while closed opens the N-1 remaining bubbles first, then blooms the restored N-th bubble in
-    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    await roots.act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'undo while closed opens the queue')
     assert.deepEqual(bubbleIds(), ['p2', 'p3', 'p4'], 'stage 1 opens the N-1 remaining bubbles first')
     // Moving mouse across composer while travelling toward the corner does not prematurely slam the undo reveal shut
@@ -618,40 +526,40 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await movePointer(420, 360)
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
     await settle(280)
-    assert.equal(bubbleGroup(), null)
+    assert.ok(!bubbleGroup())
 
     // Undo while closed when pointer never enters exit zone auto-retracts after the hold window
     await enterCorner()
-    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p3"]')!.click() })
+    await roots.act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p3"]')!.click() })
     await settle(260)
     await movePointer(420, 360)
     await settle(280)
-    assert.equal(bubbleGroup(), null)
-    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    assert.ok(!bubbleGroup())
+    await roots.act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p4'], 'stage 1 opens N-1 remaining bubbles')
     await settle(260)
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'], 'stage 2 blooms restored p3 in')
     await settle(1560)
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'undo reveal auto-retracts if pointer never enters exit zone')
     await settle(280)
-    assert.equal(bubbleGroup(), null)
+    assert.ok(!bubbleGroup())
 
     // Popping all 4 bubbles closes cleanly; undoing one with 0 others remaining blooms it immediately
     await clickCorner({ detail: 0 })
     for (const id of ['p1', 'p2', 'p3', 'p4']) {
-      await act(async () => { anchorMount.querySelector<HTMLButtonElement>(`[data-phrase-id="${id}"]`)!.click() })
+      await roots.act(async () => { anchorMount.querySelector<HTMLButtonElement>(`[data-phrase-id="${id}"]`)!.click() })
     }
     await settle(260)
     assert.equal(corner.getAttribute('aria-expanded'), 'false', 'closes cleanly once every top bubble is applied')
     await settle(280)
-    assert.equal(bubbleGroup(), null)
-    await act(async () => {
+    assert.ok(!bubbleGroup())
+    await roots.act(async () => {
       input.setState({ draft: input.state.draft.replace(/\n\n同步更新文档说明$/, '') })
     })
     assert.deepEqual(bubbleIds(), ['p4'], 'undoing when no other bubbles remain blooms the restored bubble right away')
     await clickCorner({ detail: 0 })
     await settle(280)
-    await act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    await roots.act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
     await clickCorner({ detail: 0 })
     await settle(280)
 
@@ -661,7 +569,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await movePointer(420, 360)
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'click-opened bubbles are not pinned and close on exit')
     await settle(280)
-    assert.equal(bubbleGroup(), null)
+    assert.ok(!bubbleGroup())
 
     await clickCorner({ detail: 1, pointerType: 'mouse' })
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
@@ -676,10 +584,10 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await clickCorner({ detail: 1, pointerType: 'mouse' })
     await settle(280)
     await enterCorner('touch')
-    assert.equal(bubbleGroup(), null, 'touch pointerover does not hover-open')
+    assert.ok(!bubbleGroup(), 'touch pointerover does not hover-open')
     await clickCorner({ detail: 1, pointerType: 'touch' })
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
-    await act(async () => {
+    await roots.act(async () => {
       card.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', clientX: 200, clientY: 360 }))
     })
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'tapping outside closes touch-opened bubbles')
@@ -688,10 +596,10 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     // Keyboard opens with Escape dismissal, and manual draft clearing never closes open bubbles
     await clickCorner({ detail: 0 })
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
-    await act(async () => { input.setState({ draft: '' }) })
+    await roots.act(async () => { input.setState({ draft: '' }) })
     await settle(260)
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'an emptied draft is not a send')
-    await act(async () => {
+    await roots.act(async () => {
       corner.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true', 'Escape closes open bubbles')
@@ -699,42 +607,42 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
 
     // A refused send brings the bubbles back; an accepted send retracts them without triggering an undo reveal
     await clickCorner({ detail: 0 })
-    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
+    await roots.act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
     await settle(260)
     assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'])
-    await act(async () => { input.setState({ phase: 'sending' }) })
+    await roots.act(async () => { input.setState({ phase: 'sending' }) })
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
     assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'], 'used phrases stay gone while sending')
-    await act(async () => { input.setState({ phase: 'plain' }) })
+    await roots.act(async () => { input.setState({ phase: 'plain' }) })
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'a refused send keeps the draft and its bubbles')
     assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'])
-    await act(async () => { input.setState({ phase: 'sending' }) })
-    await act(async () => { input.setState({ phase: 'plain', draft: '' }) })
+    await roots.act(async () => { input.setState({ phase: 'sending' }) })
+    await roots.act(async () => { input.setState({ phase: 'plain', draft: '' }) })
     assert.equal(bubbleGroup()?.getAttribute('data-retracting'), 'true')
     assert.deepEqual(bubbleIds(), ['p1', 'p3', 'p4'], 'the emptied draft does not resurrect used phrases mid-retraction')
     await settle(280)
-    assert.equal(bubbleGroup(), null, 'accepted send clears bubbles without triggering an undo reveal')
+    assert.ok(!bubbleGroup(), 'accepted send clears bubbles without triggering an undo reveal')
 
     // Accepted send while already closed with an applied phrase also never triggers an undo reveal
     await clickCorner({ detail: 0 })
-    await act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
+    await roots.act(async () => { anchorMount.querySelector<HTMLButtonElement>('[data-phrase-id="p2"]')!.click() })
     await settle(260)
     await clickCorner({ detail: 0 })
     await settle(280)
-    assert.equal(bubbleGroup(), null)
-    await act(async () => { input.setState({ phase: 'sending' }) })
-    await act(async () => { input.setState({ phase: 'plain', draft: '' }) })
-    assert.equal(bubbleGroup(), null, 'sending while closed never triggers undo reveal')
+    assert.ok(!bubbleGroup())
+    await roots.act(async () => { input.setState({ phase: 'sending' }) })
+    await roots.act(async () => { input.setState({ phase: 'plain', draft: '' }) })
+    assert.ok(!bubbleGroup(), 'sending while closed never triggers undo reveal')
 
     // Right-click glowing corner opens Manager modal directly
-    await act(async () => { corner.dispatchEvent(contextMenu()) })
+    await roots.act(async () => { corner.dispatchEvent(contextMenu()) })
     const dialog = modalMount.querySelector('[role="dialog"]')
     assert.ok(dialog, 'right-clicking glowing corner opens manager modal')
     assert.ok(dialog.querySelector('.dqp-top-note'), 'shows top-4 hint when >4 phrases exist')
 
     // Add a new phrase via modal: auto-growing no-resize textarea + icon-matched Tab recommendation completion
     const addBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes('添加'))!
-    await act(async () => { addBtn.click() })
+    await roots.act(async () => { addBtn.click() })
     const modalCss = modalMount.querySelector('style')?.textContent ?? ''
     assert.match(modalCss, /\.dqp-textarea\s*\{[^}]*resize:\s*none/)
     assert.match(modalCss, /\.dqp-textarea\s*\{[^}]*field-sizing:\s*content/)
@@ -745,51 +653,51 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     const boltChoice = dialog.querySelector<HTMLButtonElement>('[data-icon-option="bolt"]')!
     assert.ok(boltChoice)
     assert.ok(dialog.querySelector('[data-action="accept-recommendation"]'), 'shows Tab fill hint when textarea is empty')
-    await act(async () => { boltChoice.click() })
+    await roots.act(async () => { boltChoice.click() })
     assert.equal(textarea.placeholder, client.LABELS.zh.preset_bolt)
     assert.equal(labelInput.placeholder, client.LABELS.zh.icon_bolt)
 
     // Shift+Tab never hijacks backward focus navigation
     const shiftTab = new dom.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
-    await act(async () => { textarea.dispatchEvent(shiftTab) })
+    await roots.act(async () => { textarea.dispatchEvent(shiftTab) })
     assert.equal(shiftTab.defaultPrevented, false)
     assert.equal(textarea.value, '')
 
     // Plain Tab on empty textarea fills icon-matched phrase + label and puts caret at end
     const tabFill = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    await act(async () => { textarea.dispatchEvent(tabFill) })
+    await roots.act(async () => { textarea.dispatchEvent(tabFill) })
     assert.equal(tabFill.defaultPrevented, true)
     assert.equal(textarea.value, client.LABELS.zh.preset_bolt)
     assert.equal(labelInput.value, client.LABELS.zh.icon_bolt)
     assert.equal(textarea.selectionStart, textarea.value.length)
-    assert.equal(dialog.querySelector('[data-action="accept-recommendation"]'), null)
+    assert.ok(!dialog.querySelector('[data-action="accept-recommendation"]'))
 
     // Pressing Tab again once filled lets focus advance normally
     const tabNext = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    await act(async () => { textarea.dispatchEvent(tabNext) })
+    await roots.act(async () => { textarea.dispatchEvent(tabNext) })
     assert.equal(tabNext.defaultPrevented, false)
 
     // Tab completion preserves an explicit custom label if already typed
     const setTextarea = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!
     const setInput = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => {
+    await roots.act(async () => {
       setTextarea.call(textarea, '')
       textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
       setInput.call(labelInput, '性能守卫')
       labelInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
     })
     const tabPreserve = new dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    await act(async () => { textarea.dispatchEvent(tabPreserve) })
+    await roots.act(async () => { textarea.dispatchEvent(tabPreserve) })
     assert.equal(tabPreserve.defaultPrevented, true)
     assert.equal(textarea.value, client.LABELS.zh.preset_bolt)
     assert.equal(labelInput.value, '性能守卫')
 
     // User can still replace with custom text and submit via ⌘Enter
-    await act(async () => {
+    await roots.act(async () => {
       setTextarea.call(textarea, '最后再跑一遍基准测试')
       textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
     })
-    await act(async () => {
+    await roots.act(async () => {
       textarea.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
     })
     assert.equal(service.state.getSnapshot().phrases.length, 6)
@@ -802,7 +710,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     let dismissed = 0
     let presenting = false
     let unregisterPresenter = () => {}
-    await act(async () => {
+    await roots.act(async () => {
       unregisterPresenter = service.registerPresenter({
         id: 'whale-post',
         onSummon() {
@@ -821,7 +729,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await leaveCorner()
     await enterCorner()
     assert.equal(summoned, 1)
-    assert.equal(bubbleGroup(), null)
+    assert.ok(!bubbleGroup())
 
     // Left click puts the presenter away; with nothing out it summons again
     await clickCorner()
@@ -843,34 +751,32 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await enterCorner()
     assert.equal(summoned, 4)
     await settle(280)
-    assert.equal(bubbleGroup(), null)
+    assert.ok(!bubbleGroup())
 
     // Presenter applies phrase via v1 service
-    await act(async () => { input.setState({ draft: '先排查并发问题' }) })
-    await act(async () => {
+    await roots.act(async () => { input.setState({ draft: '先排查并发问题' }) })
+    await roots.act(async () => {
       assert.equal(service.applyPhrase('p2'), 'added')
       assert.equal(service.applyPhrase('p2'), 'noop', 'already-applied phrase is a no-op')
     })
     assert.equal(input.state.draft, '先排查并发问题\n\n请补充单元测试')
 
     // Trigger menu opens -> hides corner glow cleanly
-    const triggerMenu = dom.window.document.createElement('div')
+    const triggerMenu = dom.document.createElement('div')
     triggerMenu.setAttribute('data-trigger-menu', '')
     // DSH mounts the menu inside its own slot wrapper, not directly under the overlay
-    const menuSlot = dom.window.document.createElement('div')
-    await act(async () => { overlay.appendChild(menuSlot) })
-    await act(async () => { menuSlot.appendChild(triggerMenu) })
+    const menuSlot = dom.document.createElement('div')
+    await roots.act(async () => { overlay.appendChild(menuSlot) })
+    await roots.act(async () => { menuSlot.appendChild(triggerMenu) })
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-hidden'), 'true')
-    await act(async () => { triggerMenu.remove() })
+    await roots.act(async () => { triggerMenu.remove() })
     assert.equal(anchorMount.querySelector('[data-dsh-quick-phrases]')?.getAttribute('data-hidden'), null)
 
     // Settings panel renders in page view, returns null in summary view, switches appearance live, and toggles handoff
-    const settingsMount = dom.window.document.createElement('div')
-    dom.window.document.body.appendChild(settingsMount)
-    const settingsRoot = createRoot(settingsMount)
-    const settingsEntry = slots.get('plugins.bundle.config')!
-    assert.equal(settingsEntry.render({ view: 'summary', t }), null)
-    await act(async () => { settingsRoot.render(settingsEntry.render({ view: 'page', t })) })
+    const settingsEntry = ctx.slots.require('plugins.bundle.config')
+    assert.equal(settingsEntry.component({ view: 'summary', t }), null)
+    const settingsView = await roots.mountSlotAsync(settingsEntry, { locale: ctx.locale, ownerProps: { view: 'page' } })
+    const settingsMount = settingsView.container
     assert.ok(settingsMount.querySelector('[data-state-dot="done"]'))
 
     const appearanceRow = settingsMount.querySelector('[data-dsh-quick-phrases-appearance]')!
@@ -881,80 +787,60 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.match(appearanceRow.textContent ?? '', new RegExp(client.LABELS.zh.appearanceHintSubtle))
     assert.equal(host().getAttribute('data-appearance'), 'subtle')
 
-    await act(async () => { luminousTab.click() })
+    await roots.act(async () => { luminousTab.click() })
     assert.equal(form.getSnapshot().value?.appearance, 'luminous')
     assert.equal(luminousTab.getAttribute('aria-selected'), 'true')
     assert.match(appearanceRow.textContent ?? '', new RegExp(client.LABELS.zh.appearanceHintLuminous))
     assert.equal(host().getAttribute('data-appearance'), 'luminous')
 
-    await act(async () => { subtleTab.click() })
+    await roots.act(async () => { subtleTab.click() })
     assert.equal(form.getSnapshot().value?.appearance, 'subtle')
     assert.equal(host().getAttribute('data-appearance'), 'subtle')
 
     // Appearance save failure surfaces inline on the appearance row only
     const failingForm = makeFakeForm({ phrases: [], appearance: 'subtle', handoffToWhalePost: true }, { failMutate: true })
-    const failController = client.createQuickPhrasesController(failingForm)
-    const failMount = dom.window.document.createElement('div')
-    dom.window.document.body.appendChild(failMount)
-    const failRoot = createRoot(failMount)
-    const failSlots = new Map<string, (props: Record<string, unknown>) => React.ReactElement | null>()
-    const failDisposers: (() => void)[] = []
-    client.apply({
-      effect(fn: () => (() => void) | void) {
-        const clean = fn()
-        if (typeof clean === 'function') failDisposers.push(clean)
-      },
-      locale: { register: () => () => {} },
-      configForms: { get: () => failingForm },
-      provide: () => () => {},
-      sessions: { binding: () => undefined },
-      conversation: { input: { for: () => ({ focus() {} }) } },
-      slots: {
-        inject: (_name: string, install: () => () => void) => install(),
-        register(opts: Record<string, unknown>, render: (props: Record<string, unknown>) => React.ReactElement | null) {
-          failSlots.set(String(opts.name), render)
-          return () => { failSlots.delete(String(opts.name)) }
-        },
-      },
-    } as never)
-    await act(async () => { failRoot.render(failSlots.get('plugins.bundle.config')!({ view: 'page', t })) })
-    await act(async () => {
+    const failCtx = makeQuickPhrasesContext(failingForm, { hasBinding: false })
+    client.apply(failCtx as never)
+    const failRoots = bundle.createRootManager()
+    const failView = await failRoots.mountSlotAsync(failCtx.slots.require('plugins.bundle.config'), {
+      locale: failCtx.locale,
+      ownerProps: { view: 'page' },
+    })
+    const failMount = failView.container
+    await failRoots.act(async () => {
       failMount.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-appearance] [role="tab"][data-value="luminous"]')!.click()
     })
     assert.equal(
       failMount.querySelector('[data-dsh-quick-phrases-appearance]')?.parentElement?.querySelector('[role="alert"]')?.textContent,
       client.LABELS.zh.saveFailed,
     )
-    assert.equal(
-      failMount.querySelector('[data-dsh-quick-phrases-handoff]')?.parentElement?.querySelector('[role="alert"]'),
-      null,
+    assert.ok(
+      !failMount.querySelector('[data-dsh-quick-phrases-handoff]')?.parentElement?.querySelector('[role="alert"]'),
     )
-    await act(async () => { failRoot.unmount() })
-    for (const dispose of failDisposers.reverse()) dispose()
-    failController.dispose()
-    failMount.remove()
+    await failRoots.unmountAllAsync()
+    await failCtx.dispose()
+    failCtx.assertClean([failingForm])
 
     const handoffSwitch = settingsMount.querySelector<HTMLButtonElement>('[role="switch"]')!
-    await act(async () => { handoffSwitch.click() })
+    await roots.act(async () => { handoffSwitch.click() })
     assert.equal(service.state.getSnapshot().handoffEnabled, false)
 
     // With handoff disabled, grazing corner blooms standalone bubbles again
     await clickCorner()
     assert.ok(bubbleGroup())
 
-    await act(async () => { unregisterPresenter() })
+    await roots.act(async () => { unregisterPresenter() })
     assert.equal(service.state.getSnapshot().presenterCount, 0)
 
-    await act(async () => {
-      root.unmount()
-      settingsRoot.unmount()
-      modalRoot.unmount()
-    })
-    for (const dispose of disposers.reverse()) dispose()
-    assert.equal(slots.size, 0)
-    assert.equal(provided.size, 0)
-    assert.equal(localeRegistered, false)
+    await roots.act(async () => { anchorRoot.unmount() })
+    await roots.unmountAllAsync()
+    await ctx.dispose()
+    assert.equal(ctx.slots.size, 0)
+    assert.equal(ctx.get(client.QUICK_PHRASES_SERVICE), undefined)
+    assert.equal(ctx.locale.hasNamespace(client.NS), false)
+    ctx.assertClean([form])
   } finally {
-    cleanup()
+    await roots.unmountAllAsync()
+    dom.restore()
   }
 })
