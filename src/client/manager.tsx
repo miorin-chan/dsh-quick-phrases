@@ -13,10 +13,9 @@ import {
   resolveAppearance, sanitizePhrases, savePhrases, serializePhrase, type NS, type QuickPhrasesForm, type SaveResult,
 } from './phrases.js'
 import { MAX_CORNER_BUBBLES, type QuickPhraseItem, type QuickPhraseRecord } from './protocol.js'
-import { rowOffset } from './reorder.js'
+import { rowOffset, usePointerListDrag, type PointerListMove } from '@miorin/dsh-client-micro-ui/pointer-list-drag'
 import type { ManagerDialogRequest, QuickPhrasesController } from './store.js'
 import { MANAGER_STYLES } from './styles.js'
-import { usePhraseDrag, type MoveRow } from './use-drag.js'
 
 export function useQuickPhrasesForm(form: QuickPhrasesForm) {
   const subscribe = useCallback((listener: () => void) => form.subscribe(listener), [form])
@@ -54,10 +53,19 @@ function PhraseList({ t, phrases, revision, locked, edit, remove, move }: {
   readonly locked: boolean
   readonly edit: (index: number) => void
   readonly remove: (index: number) => void
-  readonly move: MoveRow
+  readonly move: PointerListMove
 }) {
   const draggable = !locked && phrases.length > 1
-  const { preview, start, track, drop, cancel } = usePhraseDrag(draggable, revision, move)
+  const { preview, start, track, drop, cancel } = usePointerListDrag({
+    enabled: draggable,
+    revision,
+    listSelector: '.dqp-rows',
+    scrollSelector: '.dqp-body',
+    rowSelector: '.dqp-row',
+    thresholdPx: 4,
+    outsideMarginPx: 56,
+    move,
+  })
 
   if (phrases.length === 0) {
     return <div className="dqp-empty">{t('emptyHint')}</div>
