@@ -79,11 +79,6 @@ function makeQuickPhrasesContext(
     },
   })
   ctx.configForms.register(client.NS, form)
-  const originalProvide = ctx.provide.bind(ctx)
-  ctx.provide = (name: string, value?: unknown) => {
-    originalProvide(name, value)
-    return () => { ctx.removeService(name) }
-  }
   return ctx
 }
 
