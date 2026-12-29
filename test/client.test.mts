@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import React from 'react'
 import {
   assertEightLocaleParity,
@@ -344,6 +344,138 @@ test('pointInCornerExitZone covers the padded corner, every bubble path, and pea
   assert.equal(pointInCornerExitZone({ x: poppedPos.x, y: poppedPos.y - 34 }, { corner, arcCenter, sprays: [spray3, spray4] }), false)
 })
 
+test('a late click for an unmounted composer cannot edit the next draft', () => {
+  const form = makeFakeForm({ phrases: [{ id: 'p', text: 'review' }] })
+  const controller = client.createQuickPhrasesController(form as unknown as QuickPhrasesForm)
+  const mount = (key: number, sessionId: string) => {
+    const input = makeFakeInput(sessionId)
+    controller.syncComposer(key, {
+      sessionId, inputState: input.state, inputActions: input.actions, menuOpen: false,
+      editorElement: null, cardElement: null, focusComposer() {},
+    })
+    return input
+  }
+  try {
+    const original = mount(1, 'original')
+    controller.removeComposer(1)
+    const next = mount(2, 'next')
+    assert.equal(controller.applyPhraseForComposer(1, 'p'), 'noop')
+    assert.deepEqual(original.insertCalls, [])
+    assert.deepEqual(next.insertCalls, [])
+    assert.equal(controller.applyPhraseForComposer(2, 'p'), 'added')
+    assert.equal(next.state.draft, 'next\n\nreview')
+  } finally {
+    controller.dispose()
+  }
+})
+
+function mountComposerTest(t: TestContext, phrases = [{ id: 'p', text: 'review' }]) {
+  const dom = installDomEnvironment({ fromUrl: import.meta.url })
+  const roots = bundle.createRootManager()
+  const form = makeFakeForm({ phrases })
+  const ctx = makeQuickPhrasesContext(form)
+  client.apply(ctx as never)
+  t.after(async () => {
+    try {
+      await roots.unmountAllAsync()
+      await ctx.dispose()
+      ctx.assertClean([form])
+    } finally {
+      dom.restore()
+    }
+  })
+  const service = ctx.get(client.QUICK_PHRASES_SERVICE) as QuickPhrasesServiceV1
+  const entry = ctx.slots.require('conversation.input.overlay')
+  const render = (sessionId: string, input: ReturnType<typeof makeFakeInput>) =>
+    React.createElement('div', { 'data-composer-card': '' },
+      React.createElement('div', { 'data-composer-input': '', contentEditable: true }),
+      React.createElement('div', { 'data-composer-overlay': '' },
+        React.createElement(entry.component, {
+          sessionId, useInput: input.useInput, inputActions: input.actions,
+          t: ctx.locale.bind(client.NS), focusComposer() {},
+        })))
+  return { dom, roots, service, render }
+}
+
+test('switching sessions retires the previous bubble even when the host reuses a slot', async t => {
+  const { roots, render } = mountComposerTest(t)
+  const blank = makeFakeInput('blank')
+  const active = makeFakeInput('active')
+  const view = await roots.mountAsync(render('blank', blank))
+  const corner = () => view.container.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+  const bubble = () => view.container.querySelector<HTMLButtonElement>('[data-phrase-id="p"]')!
+  await roots.act(async () => { corner().click() })
+  const stale = bubble()
+  assert.ok(stale)
+  await roots.act(async () => { view.root.render(render('active', active)) })
+  await roots.act(async () => { stale.click() })
+  assert.deepEqual(blank.insertCalls, [])
+  assert.deepEqual(active.insertCalls, [])
+  await roots.act(async () => { corner().click() })
+  await roots.act(async () => { bubble().click() })
+  assert.equal(active.state.draft, 'active\n\nreview')
+})
+
+test('a companion summoned by hovering a second composer edits that composer only', async t => {
+  const { dom, roots, service, render } = mountComposerTest(t)
+  const first = makeFakeInput('first')
+  const second = makeFakeInput('second')
+  const targets: (string | null)[] = []
+  service.registerPresenter({ id: 'whale', onSummon() { targets.push(service.composer.getSnapshot().sessionId) } })
+  await roots.mountAsync(render('first', first))
+  const view = await roots.mountAsync(render('second', second))
+  assert.equal(service.composer.getSnapshot().sessionId, 'first')
+  const corner = view.container.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+  await roots.act(async () => { corner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+  assert.deepEqual(targets, ['second'])
+  await roots.act(async () => { assert.equal(service.applyPhrase('p'), 'added') })
+  assert.deepEqual(first.insertCalls, [])
+  assert.equal(second.state.draft, 'second\n\nreview')
+})
+
+test('clearing a plain draft after acceptance stays quiet while browser undo can reveal a phrase from an empty draft', async t => {
+  const { dom, roots, render } = mountComposerTest(t)
+  const input = makeFakeInput('review')
+  const view = await roots.mountAsync(render('active', input))
+  const editor = view.container.querySelector<HTMLElement>('[data-composer-input]')!
+  const corner = view.container.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+  // A no-op undo must not leak into a later clear by a sender that never enters the native sending phase.
+  await roots.act(async () => {
+    for (const type of ['keydown', 'keyup']) {
+      editor.dispatchEvent(new dom.window.KeyboardEvent(type, { key: 'z', ctrlKey: true, bubbles: true }))
+    }
+    input.actions.setDraft('')
+  })
+  assert.equal(corner.getAttribute('aria-expanded'), 'false')
+  await roots.act(async () => { input.setState({ draft: 'review' }) })
+  await roots.act(async () => {
+    editor.dispatchEvent(new dom.window.InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true }))
+    input.setState({ draft: '' })
+  })
+  assert.equal(corner.getAttribute('aria-expanded'), 'true')
+})
+
+test('an open group survives manual deletion and retracts only the remaining bubbles on a plain send', async t => {
+  const { dom, roots, render } = mountComposerTest(t, [{ id: 'p', text: 'review' }, { id: 'q', text: 'test' }])
+  const input = makeFakeInput('review')
+  const view = await roots.mountAsync(render('active', input))
+  const editor = view.container.querySelector<HTMLElement>('[data-composer-input]')!
+  const corner = view.container.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+  const bubbles = () => [...view.container.querySelectorAll('[data-phrase-id]')].map(b => b.getAttribute('data-phrase-id'))
+  await roots.act(async () => { corner.click() })
+  assert.deepEqual(bubbles(), ['q'])
+  await roots.act(async () => {
+    editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }))
+    input.setState({ draft: '' })
+  })
+  assert.equal(corner.getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(bubbles(), ['p', 'q'])
+  await roots.act(async () => { input.setState({ draft: 'review' }) })
+  await roots.act(async () => { input.actions.setDraft('') })
+  assert.equal(corner.getAttribute('aria-expanded'), 'false')
+  assert.deepEqual(bubbles(), ['q'], 'the accepted phrase must stay hidden throughout retraction')
+})
+
 test('Client apply handles the empty-list entry, glowing corner 1–4 circular bubbles, pop/undo/send lifecycle, right-click manager, and Whale handoff', async () => {
   const dom = installDomEnvironment({ fromUrl: import.meta.url })
   const roots = bundle.createRootManager()
@@ -370,6 +502,13 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     const input = makeFakeInput('帮我优化一下缓存逻辑')
     const card = dom.document.createElement('div')
     card.setAttribute('data-composer-card', '')
+    const editor = dom.document.createElement('div')
+    editor.setAttribute('data-composer-input', '')
+    card.appendChild(editor)
+    const undo = (draft: string) => roots.act(async () => {
+      editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+      input.setState({ draft })
+    })
     const overlay = dom.document.createElement('div')
     overlay.setAttribute('data-composer-overlay', '')
     const anchorMount = dom.document.createElement('div')
@@ -508,7 +647,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.ok(!bubbleGroup())
 
     // Undo (⌘Z) while closed opens the N-1 remaining bubbles first, then blooms the restored N-th bubble in
-    await roots.act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    await undo('帮我优化一下缓存逻辑')
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'undo while closed opens the queue')
     assert.deepEqual(bubbleIds(), ['p2', 'p3', 'p4'], 'stage 1 opens the N-1 remaining bubbles first')
     // Moving mouse across composer while travelling toward the corner does not prematurely slam the undo reveal shut
@@ -530,7 +669,7 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     await movePointer(420, 360)
     await settle(280)
     assert.ok(!bubbleGroup())
-    await roots.act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    await undo('帮我优化一下缓存逻辑')
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p4'], 'stage 1 opens N-1 remaining bubbles')
     await settle(260)
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'], 'stage 2 blooms restored p3 in')
@@ -548,13 +687,11 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     assert.equal(corner.getAttribute('aria-expanded'), 'false', 'closes cleanly once every top bubble is applied')
     await settle(280)
     assert.ok(!bubbleGroup())
-    await roots.act(async () => {
-      input.setState({ draft: input.state.draft.replace(/\n\n同步更新文档说明$/, '') })
-    })
+    await undo(input.state.draft.replace(/\n\n同步更新文档说明$/, ''))
     assert.deepEqual(bubbleIds(), ['p4'], 'undoing when no other bubbles remain blooms the restored bubble right away')
     await clickCorner({ detail: 0 })
     await settle(280)
-    await roots.act(async () => { input.setState({ draft: '帮我优化一下缓存逻辑' }) })
+    await undo('帮我优化一下缓存逻辑')
     await clickCorner({ detail: 0 })
     await settle(280)
 
@@ -591,7 +728,10 @@ test('Client apply handles the empty-list entry, glowing corner 1–4 circular b
     // Keyboard opens with Escape dismissal, and manual draft clearing never closes open bubbles
     await clickCorner({ detail: 0 })
     assert.deepEqual(bubbleIds(), ['p1', 'p2', 'p3', 'p4'])
-    await roots.act(async () => { input.setState({ draft: '' }) })
+    await roots.act(async () => {
+      editor.dispatchEvent(new dom.window.InputEvent('beforeinput', { inputType: 'deleteByCut', bubbles: true }))
+      input.setState({ draft: '' })
+    })
     await settle(260)
     assert.equal(bubbleGroup()?.hasAttribute('data-retracting'), false, 'an emptied draft is not a send')
     await roots.act(async () => {

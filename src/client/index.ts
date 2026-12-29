@@ -54,7 +54,7 @@ export function apply(ctx: Context): void {
         if (binding !== undefined) ctx.conversation.input.for(binding.ctx).focus()
       },
     }),
-  }, props => createElement(ComposerAnchor, { ...props, controller }))), `${NS}: composer anchor`)
+  }, props => createElement(ComposerAnchor, { ...props, key: props.sessionId, controller }))), `${NS}: composer anchor`)
 
   ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config',

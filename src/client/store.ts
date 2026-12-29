@@ -235,8 +235,9 @@ export function createQuickPhrasesController(form: QuickPhrasesForm): QuickPhras
     summonPresenter: () => askPresenter(presenter => presenter.onSummon() !== false),
     dismissPresenter: () => askPresenter(presenter => presenter.onDismiss?.() === true),
     applyPhraseForComposer(key, phraseId) {
-      const target = composers.get(key) ?? pickActiveComposer()
-      if (composers.has(key)) preferredComposerKey = key
+      const target = composers.get(key)
+      if (!target) return 'noop'
+      preferredComposerKey = key
       return applyPhrase(target, phraseId)
     },
     dispose() {

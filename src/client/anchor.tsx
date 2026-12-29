@@ -53,8 +53,11 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const exitStateRef = useRef({ room: NO_ROOM, visibleCount: 0, peakCount: 0 })
   const openRef = useRef(false)
   openRef.current = open
-  const wasInFlightRef = useRef(false)
-  const prevAppliedRef = useRef<{ sessionId: string; topKey: string; applied: ReadonlySet<string> } | null>(null)
+  const prevAppliedRef = useRef<{
+    topKey: string
+    applied: ReadonlySet<string>
+    edit?: 'undo' | 'delete'
+  } | null>(null)
   const composerKeyRef = useRef(0)
   if (composerKeyRef.current === 0) composerKeyRef.current = nextComposerKey++
   const composerKey = composerKeyRef.current
@@ -72,12 +75,12 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const hasPhrases = state.phrases.length > 0
   const delegated = state.handoffEnabled && state.presenterCount > 0
 
-  // The host empties the draft only as it accepts a send, so a draft the user deletes by hand never closes the bubbles.
-  const [seen, setSeen] = useState({ sessionId, inFlight })
-  if (seen.sessionId !== sessionId || seen.inFlight !== inFlight) {
-    setSeen({ sessionId, inFlight })
-    const sent = seen.inFlight && !inFlight && inputState.draft.trim() === '' && inputState.attachmentIds.length === 0
-    if (seen.sessionId !== sessionId || sent) setOpen(false)
+  // Retract before rendering an accepted clear, so used bubbles don't flash back during retraction.
+  const empty = inputState.draft.trim() === '' && inputState.attachmentIds.length === 0
+  const [seen, setSeen] = useState({ inFlight, empty })
+  if (seen.inFlight !== inFlight || seen.empty !== empty) {
+    setSeen({ inFlight, empty })
+    if (!inFlight && empty && (seen.inFlight || !prevAppliedRef.current?.edit)) setOpen(false)
   }
 
   useEffect(() => {
@@ -120,11 +123,33 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     const observer = overlay && typeof MutationObserver !== 'undefined' ? new MutationObserver(syncMenu) : null
     observer?.observe(overlay!, { childList: true, subtree: true })
 
+    // A custom sender can clear a plain draft without passing through the native sending phase.
+    // Associate the editor's intent with the current draft, including system menu undo.
+    const noteEdit = (event: KeyboardEvent | InputEvent) => {
+      const prev = prevAppliedRef.current
+      if (!prev || event.target !== editorRef.current) return
+      if ('inputType' in event) {
+        prev.edit = event.inputType === 'historyUndo' ? 'undo' : event.inputType.startsWith('delete') ? 'delete' : undefined
+      } else if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+        prev.edit = 'undo'
+      } else {
+        prev.edit = event.key === 'Delete' || event.key === 'Backspace' ? 'delete' : undefined
+      }
+    }
+    const resetEdit = () => { if (prevAppliedRef.current) prevAppliedRef.current.edit = undefined }
     const promote = () => controller.promoteComposer(composerKey)
+    card?.addEventListener('keydown', noteEdit, true)
+    card?.addEventListener('beforeinput', noteEdit, true)
+    card?.addEventListener('keyup', resetEdit, true)
+    card?.addEventListener('pointerdown', resetEdit, true)
     card?.addEventListener('focusin', promote)
     card?.addEventListener('pointerdown', promote, { passive: true })
     return () => {
       observer?.disconnect()
+      card?.removeEventListener('keydown', noteEdit, true)
+      card?.removeEventListener('beforeinput', noteEdit, true)
+      card?.removeEventListener('keyup', resetEdit, true)
+      card?.removeEventListener('pointerdown', resetEdit, true)
       card?.removeEventListener('focusin', promote)
       card?.removeEventListener('pointerdown', promote)
       controller.removeComposer(composerKey)
@@ -254,20 +279,14 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   // Undoing an applied phrase while closed opens the N-1 remaining bubbles first, then blooms the restored one in.
   useEffect(() => {
     if (inFlight) {
-      wasInFlightRef.current = true
-      return
-    }
-    const justSent = wasInFlightRef.current && inputState.draft.trim() === '' && inputState.attachmentIds.length === 0
-    wasInFlightRef.current = false
-    if (justSent) {
-      prevAppliedRef.current = detected === null ? null : { sessionId, topKey, applied: detected }
+      prevAppliedRef.current = null
       return
     }
     if (detected === null) return
 
     const prev = prevAppliedRef.current
-    prevAppliedRef.current = { sessionId, topKey, applied: detected }
-    if (!prev || prev.sessionId !== sessionId || prev.topKey !== topKey || delegated || menuOpen || !hasPhrases) return
+    prevAppliedRef.current = { topKey, applied: detected }
+    if (!prev || prev.topKey !== topKey || delegated || menuOpen || !hasPhrases || !prev.edit) return
 
     const restored = [...prev.applied].filter(id => !detected.has(id))
     if (restored.length === 0) return
@@ -296,6 +315,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       else if (!pointerArmedRef.current && revealRef.current.timer !== null) scheduleHold()
       return
     }
+    if (prev.edit !== 'undo') return
 
     if (cardRef.current) setRoom(measureCornerRoom(cardRef.current))
     const restoredSet = new Set(restored)
@@ -318,7 +338,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       setOpen(true)
       scheduleHold()
     }
-  }, [inFlight, inputState.draft, inputState.attachmentIds.length, detected, sessionId, topKey, topPhrases, delegated, menuOpen, hasPhrases])
+  }, [inFlight, detected, topKey, topPhrases, delegated, menuOpen, hasPhrases])
 
   // Until the saved list arrives, nobody knows whether it is empty.
   if (!hasPhrases && !ready) {
@@ -368,9 +388,15 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     setOpen(true)
   }
 
+  const summonPresenter = () => {
+    // Hover can summon bubbles from a second card without a focus or pointer-down event.
+    controller.promoteComposer(composerKey)
+    return controller.summonPresenter()
+  }
+
   const enterCorner = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'touch') return
-    if (delegated && controller.summonPresenter()) { setOpen(false); return }
+    if (delegated && summonPresenter()) { setOpen(false); return }
     openStandalone(true, true)
   }
 
@@ -382,7 +408,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       if (performance.now() - hoverOpenedAtRef.current >= HOVER_CLICK_GRACE_MS) setOpen(false)
       return
     }
-    if (delegated && (controller.dismissPresenter() || controller.summonPresenter())) {
+    if (delegated && (controller.dismissPresenter() || summonPresenter())) {
       setOpen(false)
       return
     }

@@ -30,15 +30,15 @@ and hovering any normal whale on screen breathes out your circular icon bubbles.
    and the breathing blue-tinted **Luminous** style.
 3. Left-click the upper-right corner of the composer to toggle the bubbles open or closed;
    right-click it to reopen the manager modal.
-4. Hover the corner to bloom 1–4 circular bubbles (hover any bubble for its full text preview)
-   and move outside the slightly larger exit zone to let them glide back in; click a bubble to pop it
-   onto the end of your draft while keeping `@` references, quotes, focus, and single-step `⌘Z` undo intact.
-   Undoing with `⌘Z` while the bubbles are closed briefly opens the remaining bubbles first,
-   then blooms the restored bubble back in.
+4. Hover the corner to show 1–4 bubbles, then hover a bubble to preview its text.
+   Click it to append the phrase to that draft, keeping `@` references, quotes, attachments, and focus intact.
+   Press `⌘Z` or `Ctrl+Z` to undo the insertion in one step.
+   If the bubbles have closed, the remaining bubbles briefly reopen and the restored bubble rejoins them.
 
 ## Limits
 
 - Phrases are saved globally across sessions and workspaces through DSH's native settings form;
   in read-only profiles, existing phrases can still be applied to drafts while editing is disabled.
 - With no phrases saved, the corner blooms no bubbles; clicking it opens the settings to add the first one.
-- Phrases are always inserted visibly into the draft and never auto-sent.
+- Clicking a bubble only edits the draft and never sends it.
+  Switching sessions disables the previous corner's bubbles.
