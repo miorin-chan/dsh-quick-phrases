@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 — 2026-12-29
+
+- Keep quick phrase actions scoped to their composer.
+
 ## 0.1.2 — 2026-12-28
 
 - Use shared drag controls to reorder phrases in the manager and minify the client bundle.
