@@ -21,6 +21,6 @@ export const Config = Schema.object({
 })
 
 /** The corner glow anchor, manager modal, and detail page share one revisioned Settings form. */
-export function apply(ctx: Context): void {
+export function apply(ctx: Pick<Context, 'fiber' | 'inject'>): void {
   disableAutoSettingsForm(ctx)
 }

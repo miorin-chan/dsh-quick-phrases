@@ -22,9 +22,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-export const inject = ['locale', 'slots', 'configForms', 'sessions', 'conversation']
+export const inject = ['locale', 'slots', 'configForms', 'sessions', 'conversation'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'provide'>
 
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   ctx.effect(() => ctx.locale.register(NS, LABELS), `${NS}: locale`)
 
   const form = ctx.configForms.get<QuickPhrasesConfig>(NS)
