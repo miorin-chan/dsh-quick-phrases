@@ -30,6 +30,10 @@ and hovering any normal whale on screen breathes out your circular icon bubbles.
    and the breathing blue-tinted **Luminous** style.
 3. Left-click the upper-right corner of the composer to toggle the bubbles open or closed;
    right-click it to reopen the manager modal.
+   In standalone mode, focus the corner and press `Enter` or `Space` to move to the first available bubble.
+   Use the arrow keys to cycle through bubbles, `Home` or `End` to jump to either end,
+   or `Tab` and `Shift+Tab` to move through and out of the group.
+   Press `Esc` to close the bubbles and return to the corner.
 4. Hover the corner to show 1–4 bubbles, then hover a bubble to preview its text.
    Click it to append the phrase to that draft, keeping `@` references, quotes, attachments, and focus intact.
    Press `⌘Z` or `Ctrl+Z` to undo the insertion in one step.

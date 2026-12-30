@@ -27,6 +27,9 @@ const UNDO_REVEAL_HOLD_MS = 1500
 const NO_ROOM: CornerRoom = { cornerRadius: 0, right: 0 }
 const EMPTY_IDS: ReadonlySet<string> = new Set()
 
+const availableBubbles = (host: HTMLElement) =>
+  Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-phrase-id]:enabled'))
+
 export type ComposerAnchorProps = PropsRuntime<'conversation.input.overlay'> & PropsLocale<typeof NS> & {
   readonly controller: QuickPhrasesController
   readonly focusComposer: () => void
@@ -43,6 +46,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const [stagedRestore, setStagedRestore] = useState<ReadonlySet<string>>(EMPTY_IDS)
   const hostRef = useRef<HTMLDivElement | null>(null)
   const cornerRef = useRef<HTMLButtonElement | null>(null)
+  const focusFirstRef = useRef(false)
   const cardRef = useRef<HTMLElement | null>(null)
   const editorRef = useRef<HTMLElement | null>(null)
   const popTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -91,6 +95,17 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const spraying = open && !menuOpen && !inFlight
   const retracting = mounted && !spraying
   if (spraying && !mounted) setMounted(true)
+
+  // Consume a keyboard request once, even if every bubble is disabled or the spray is hidden.
+  useLayoutEffect(() => {
+    if (!focusFirstRef.current) return
+    focusFirstRef.current = false
+    const host = hostRef.current
+    if (spraying && host && host.ownerDocument.activeElement === cornerRef.current) {
+      availableBubbles(host)[0]?.focus({ preventScroll: true })
+    }
+  }, [open, spraying])
+
   useEffect(() => {
     if (!retracting) return
     const timer = setTimeout(() => setMounted(false), RETRACT_MS)
@@ -378,12 +393,13 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
     )
   }
 
-  const openStandalone = (armPointer: boolean, fromHover = false) => {
+  const openStandalone = (source: 'hover' | 'mouse' | 'touch' | 'keyboard') => {
     if (popping.size === 0 && topPhrases.every(p => applied.has(p.id))) return
-    hoverOpenedAtRef.current = fromHover ? (open ? hoverOpenedAtRef.current : performance.now()) : -Infinity
+    hoverOpenedAtRef.current = source === 'hover' ? (open ? hoverOpenedAtRef.current : performance.now()) : -Infinity
     clearRevealTimer()
     setStagedRestore(EMPTY_IDS)
-    pointerArmedRef.current = armPointer
+    pointerArmedRef.current = source === 'hover' || source === 'mouse'
+    focusFirstRef.current = source === 'keyboard'
     if (cardRef.current) setRoom(measureCornerRoom(cardRef.current))
     setOpen(true)
   }
@@ -397,7 +413,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
   const enterCorner = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'touch') return
     if (delegated && summonPresenter()) { setOpen(false); return }
-    openStandalone(true, true)
+    openStandalone('hover')
   }
 
   const toggleCorner = (event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -412,7 +428,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       setOpen(false)
       return
     }
-    openStandalone(!fromKeyboard && !fromTouch)
+    openStandalone(fromKeyboard ? 'keyboard' : fromTouch ? 'touch' : 'mouse')
   }
 
   const onBubbleClick = (phraseId: string) => {
@@ -447,13 +463,49 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
       data-hidden={menuOpen || undefined}
       data-delegated={delegated || undefined}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && open) {
+        if (!spraying || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229
+          || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
           event.stopPropagation()
           setOpen(false)
+          cornerRef.current?.focus({ preventScroll: true })
+          return
         }
+
+        const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight'
+        const backward = event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+        if (!forward && !backward && event.key !== 'Home' && event.key !== 'End') return
+        const buttons = availableBubbles(event.currentTarget)
+        if (!buttons.length) return
+        const current = buttons.findIndex(button => button === event.target)
+        const next = current < 0 || (!forward && !backward)
+          ? (backward || event.key === 'End' ? buttons.length - 1 : 0)
+          : (current + (forward ? 1 : -1) + buttons.length) % buttons.length
+        event.preventDefault()
+        event.stopPropagation()
+        buttons[next].focus({ preventScroll: true })
       }}
     >
       <style>{ANCHOR_STYLES}</style>
+      <button
+        ref={cornerRef}
+        type="button"
+        className="dqp-corner"
+        data-dsh-quick-phrases-corner=""
+        data-armed={open ? 'true' : undefined}
+        aria-label={cornerLabel}
+        aria-expanded={delegated && !open ? undefined : spraying}
+        title={t('cornerActionsHint')}
+        onMouseDown={e => e.preventDefault()}
+        onPointerDown={e => { lastPointerTypeRef.current = e.pointerType }}
+        onPointerEnter={enterCorner}
+        onClick={toggleCorner}
+        onContextMenu={event => {
+          event.preventDefault()
+          openManager()
+        }}
+      />
       {visibleBubbles.length > 0 && (
         <div
           className="dqp-bubble-spray"
@@ -495,7 +547,7 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
                     data-icon={phrase.icon}
                     data-popping={isPopping || undefined}
                     aria-label={fullAria}
-                    disabled={!editable || isPopping}
+                    disabled={retracting || !editable || isPopping}
                     onClick={() => onBubbleClick(phrase.id)}
                   >
                     <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -508,24 +560,6 @@ export function ComposerAnchor({ sessionId, useInput, inputActions, t, controlle
           })}
         </div>
       )}
-      <button
-        ref={cornerRef}
-        type="button"
-        className="dqp-corner"
-        data-dsh-quick-phrases-corner=""
-        data-armed={open ? 'true' : undefined}
-        aria-label={cornerLabel}
-        aria-expanded={delegated && !open ? undefined : open}
-        title={t('cornerActionsHint')}
-        onMouseDown={e => e.preventDefault()}
-        onPointerDown={e => { lastPointerTypeRef.current = e.pointerType }}
-        onPointerEnter={enterCorner}
-        onClick={toggleCorner}
-        onContextMenu={event => {
-          event.preventDefault()
-          openManager()
-        }}
-      />
     </div>
   )
 }

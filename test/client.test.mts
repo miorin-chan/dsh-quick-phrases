@@ -386,16 +386,136 @@ function mountComposerTest(t: TestContext, phrases = [{ id: 'p', text: 'review' 
   })
   const service = ctx.get(client.QUICK_PHRASES_SERVICE) as QuickPhrasesServiceV1
   const entry = ctx.slots.require('conversation.input.overlay')
-  const render = (sessionId: string, input: ReturnType<typeof makeFakeInput>) =>
+  const render = (sessionId: string, input: ReturnType<typeof makeFakeInput>, focusComposer = () => {}) =>
     React.createElement('div', { 'data-composer-card': '' },
       React.createElement('div', { 'data-composer-input': '', contentEditable: true }),
       React.createElement('div', { 'data-composer-overlay': '' },
         React.createElement(entry.component, {
           sessionId, useInput: input.useInput, inputActions: input.actions,
-          t: ctx.locale.bind(client.NS), focusComposer() {},
+          t: ctx.locale.bind(client.NS), focusComposer,
         })))
   return { dom, roots, service, render }
 }
+
+async function mountCorner(t: TestContext, draft = '') {
+  const { dom, roots, render, service } = mountComposerTest(t, [
+    { id: 'a', text: 'review' }, { id: 'b', text: 'test' }, { id: 'c', text: 'document' },
+  ])
+  const input = makeFakeInput(draft)
+  const { container } = await roots.mountAsync(render('active', input, () => editor.focus()))
+  const editor = container.querySelector<HTMLElement>('[data-composer-input]')!
+  const corner = container.querySelector<HTMLButtonElement>('[data-dsh-quick-phrases-corner]')!
+  const bubbles = () => [...container.querySelectorAll<HTMLButtonElement>('[data-phrase-id]')]
+  const press = async (key: string, init: KeyboardEventInit = {}) => {
+    const event = new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+    await roots.act(async () => { dom.document.activeElement!.dispatchEvent(event) })
+    return event.defaultPrevented
+  }
+  const open = () => roots.act(async () => { corner.focus(); corner.click() })
+  return { dom, roots, service, input, editor, corner, bubbles, press, open }
+}
+
+test('keyboard opening starts at the first unused bubble and leaves Tab navigation in document order', async t => {
+  const { dom, corner, bubbles, press, open } = await mountCorner(t, 'review')
+  await open()
+  const [first, last] = bubbles()
+  assert.equal(first.dataset.phraseId, 'b')
+  assert.ok(dom.document.activeElement === first)
+  assert.ok(corner.compareDocumentPosition(first) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.equal(await press('Tab', { shiftKey: true }), false)
+  assert.equal(await press('End'), true)
+  assert.ok(dom.document.activeElement === last)
+  assert.equal(await press('Tab'), false)
+  assert.equal(await press('Home'), true)
+  assert.ok(dom.document.activeElement === first)
+})
+
+test('bubble tooltip anchors settle before focus measurement without suppressing pointer transitions', async t => {
+  const { dom, corner, roots, bubbles, press, open } = await mountCorner(t)
+  const transition = (button: Element) => dom.window.getComputedStyle(button.closest('.dqp-bubble-slot')!).transition
+  const measurements: string[] = []
+  corner.parentElement!.addEventListener('focusin', event => {
+    const button = event.target as HTMLElement
+    if (button.dataset.phraseId) measurements.push(transition(button))
+  }, true)
+  await open()
+  await press('ArrowRight')
+  await press('ArrowRight')
+  assert.deepEqual(measurements, ['none', 'none', 'none'])
+  await press('Escape')
+  await roots.act(async () => { corner.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true })) })
+  assert.match(transition(bubbles()[0]), /transform/)
+})
+
+test('bubble arrows wrap past popping items and a successful insertion gives the editor focus', async t => {
+  const { dom, roots, editor, bubbles, press, open } = await mountCorner(t)
+  await open()
+  const [first, middle, last] = bubbles()
+  await press('ArrowRight')
+  assert.ok(dom.document.activeElement === middle)
+  await press('ArrowLeft')
+  assert.ok(dom.document.activeElement === first)
+  await roots.act(async () => { first.click() })
+  assert.ok(dom.document.activeElement === editor)
+  assert.ok(first.disabled)
+  middle.focus()
+  for (const [key, target] of [['ArrowUp', last], ['ArrowDown', middle], ['ArrowRight', last], ['ArrowLeft', middle]] as const) {
+    assert.equal(await press(key), true, key)
+    assert.ok(dom.document.activeElement === target, key)
+  }
+})
+
+test('bubble Escape respects IME, returns focus and makes retracting bubbles inert immediately', async t => {
+  const { dom, roots, input, corner, bubbles, press, open } = await mountCorner(t)
+  await open()
+  const [first] = bubbles()
+  first.focus()
+  assert.equal(await press('ArrowDown', { isComposing: true }), false)
+  assert.equal(await press('ArrowUp', { ctrlKey: true }), false)
+  assert.equal(await press('Escape', { keyCode: 229 }), false)
+  assert.equal(await press('Escape', { isComposing: true }), false)
+  assert.equal(corner.getAttribute('aria-expanded'), 'true')
+  assert.ok(dom.document.activeElement === first)
+  assert.equal(await press('Escape'), true)
+  assert.equal(corner.getAttribute('aria-expanded'), 'false')
+  assert.ok(dom.document.activeElement === corner)
+  assert.ok(bubbles().every(button => button.disabled))
+  await roots.act(async () => { first.click() })
+  assert.deepEqual(input.insertCalls, [])
+  assert.equal(await press('Escape'), false)
+  await open()
+  assert.ok(dom.document.activeElement === first, 'keyboard reopen during retraction')
+})
+
+test('bubble focus stays put on pointer open, presenter handoff and an unavailable draft', async t => {
+  const { dom, roots, service, input, editor, corner, bubbles, open, press } = await mountCorner(t)
+  editor.focus()
+  const pointer = (type: string) => roots.act(async () => {
+    corner.dispatchEvent(new dom.window.MouseEvent(type, { detail: 1, bubbles: true }))
+  })
+  await roots.act(async () => { corner.click() })
+  assert.ok(dom.document.activeElement === editor, 'an unfocused programmatic click cannot claim focus')
+  await pointer('click')
+  assert.equal(corner.getAttribute('aria-expanded'), 'false')
+  await pointer('click')
+  assert.equal(corner.getAttribute('aria-expanded'), 'true')
+  assert.ok(dom.document.activeElement === editor)
+  await pointer('click')
+  await pointer('pointerover')
+  assert.ok(dom.document.activeElement === editor)
+  let detach = () => {}
+  await roots.act(async () => { detach = service.registerPresenter({ id: 'whale', onSummon: () => true }) })
+  await open()
+  assert.ok(dom.document.activeElement === corner)
+  assert.ok(!corner.hasAttribute('aria-expanded'))
+  await roots.act(async () => { detach(); input.setState({ draft: '/command' }) })
+  await open()
+  assert.ok(bubbles().length && bubbles().every(button => button.disabled))
+  assert.equal(await press('ArrowDown'), false)
+  assert.ok(dom.document.activeElement === corner)
+  await roots.act(async () => { input.setState({ draft: 'ready' }) })
+  assert.ok(dom.document.activeElement === corner, 'enabling items later must not steal focus')
+})
 
 test('switching sessions retires the previous bubble even when the host reuses a slot', async t => {
   const { roots, render } = mountComposerTest(t)
