@@ -58,9 +58,9 @@
 
 ```sh
 pnpm install --frozen-lockfile
-npm test
-npm run check
-npm pack --dry-run --json
+pnpm test
+pnpm run check
+pnpm pack --dry-run --json
 ```
 
 在工作区根目录执行骨架与注入校验：
