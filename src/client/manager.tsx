@@ -13,7 +13,7 @@ import {
   resolveAppearance, sanitizePhrases, savePhrases, serializePhrase, type NS, type QuickPhrasesForm, type SaveResult,
 } from './phrases.js'
 import { MAX_CORNER_BUBBLES, type QuickPhraseItem, type QuickPhraseRecord } from './protocol.js'
-import { rowOffset, usePointerListDrag, type PointerListMove } from '@miorin/dsh-client-micro-ui/pointer-list-drag'
+import { rowOffset, usePointerListDrag, type PointerListMove } from '@miorin/workbench-ui/pointer-list-drag'
 import type { ManagerDialogRequest, QuickPhrasesController } from './store.js'
 import { MANAGER_STYLES } from './styles.js'
 
